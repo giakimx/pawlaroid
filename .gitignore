@@ -3,6 +3,7 @@ node_modules/
 test-output/
 .env
 .env.*
+.secrets/
 orders/
 dist/
 .vercel/

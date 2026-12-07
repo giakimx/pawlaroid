@@ -5,6 +5,7 @@
   "scripts": {
     "build": "node build.mjs",
     "start": "node server.mjs",
+    "drive:check": "node --env-file-if-exists=.env.drive.local drive-check.mjs",
     "test": "node --test test/*.test.mjs",
     "test:e2e": "node test/journey.mjs"
   },
@@ -12,6 +13,7 @@
     "node": ">=22"
   },
   "dependencies": {
+    "google-auth-library": "11.3.4",
     "heic-to": "1.6.7",
     "marked": "18.4.0"
   }

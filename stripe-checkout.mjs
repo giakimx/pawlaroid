@@ -1,30 +1,35 @@
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { link, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
-import { product } from './src/config.js';
+import { fileURLToPath } from 'node:url';
+import { product, shippingFor } from './src/config.js';
+import { archiveArtwork, artworkReference, attemptPattern, InvalidArtwork, stageArtwork, storeOnce } from './order-artwork.mjs';
 
 const key = process.env.STRIPE_SECRET_KEY;
 const secret = process.env.STRIPE_WEBHOOK_SECRET;
 const live = /^(sk|rk)_live_/.test(key ?? '');
 const orderDirectory = process.env.PAWLAROID_ORDER_DIR;
-const countries = (process.env.STRIPE_SHIPPING_COUNTRIES ?? '').split(',').map(value => value.trim()).filter(Boolean);
-const shippingRates = (process.env.STRIPE_SHIPPING_RATES ?? '').split(',').map(value => value.trim()).filter(Boolean);
 const automaticTax = process.env.STRIPE_AUTOMATIC_TAX;
 const publicUrl = process.env.PAWLAROID_PUBLIC_URL;
 const origin = publicUrl ? new URL(publicUrl).origin : null;
 const mode = key ? (live ? 'live' : 'test') : 'demo';
 
-if (key && (!secret || !orderDirectory || !/^https?:\/\//.test(origin ?? '') || !countries.length || !shippingRates.length ||
+if (key && (!secret || !orderDirectory || !/^https?:\/\//.test(origin ?? '') ||
     !['true', 'false'].includes(automaticTax) || (live && !origin.startsWith('https://')))) {
-  throw new Error('Stripe requires a signing secret, private order directory, storefront URL, shipping countries and rates, and a tax setting. Live mode requires HTTPS.');
+  throw new Error('Stripe requires a signing secret, private order directory, storefront URL, and a tax setting. Live mode requires HTTPS.');
 }
 
 export const checkoutMode = mode;
+export const storesOrderFiles = Boolean(orderDirectory);
 const orderIdPattern = /^[a-f0-9]{64}$/;
-const attemptPattern = /^[a-f0-9-]{36}$/;
-const maxBody = 32 * 1024 * 1024;
+const localPort = process.env.PORT || '4173';
+const allowedOrigins = origin ? [origin] : [`http://127.0.0.1:${localPort}`, `http://localhost:${localPort}`];
 const maxLines = 10;
 const directory = orderDirectory && resolve(orderDirectory);
+const publicFolders = ['assets', 'src'].map(folder => fileURLToPath(new URL('./' + folder + '/', import.meta.url)));
+if (directory && publicFolders.some(folder => (directory + '/').startsWith(folder))) {
+  throw new Error('PAWLAROID_ORDER_DIR must be outside the public assets and source directories.');
+}
 const checkoutLimits = new Map();
 
 class CheckoutError extends Error {
@@ -46,7 +51,7 @@ async function body(request, limit) {
     size += chunk.length;
     if (size > limit) {
       request.resume();
-      throw new CheckoutError(413, 'This order is too large. Try checking out with fewer designs.');
+      throw new CheckoutError(413, 'An order file or request is too large.');
     }
     chunks.push(chunk);
   }
@@ -70,35 +75,22 @@ async function readRecord(id, type) {
   }
 }
 
-// Publish a complete record once, even if two requests arrive simultaneously.
 async function saveRecord(id, type, record) {
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const temporary = join(directory, randomUUID() + '.tmp');
-  try {
-    await writeFile(temporary, JSON.stringify(record), { flag: 'wx', mode: 0o600, flush: true });
-    await link(temporary, join(directory, id + '.' + type + '.json'));
-  } catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-  } finally {
-    await unlink(temporary).catch(() => {});
-  }
+  await storeOnce(join(directory, id + '.' + type + '.json'), JSON.stringify(record, null, 2));
 }
 
 function validateItem(item) {
-  const { size, orientation, quantity, artwork } = item ?? {};
+  const { size, orientation, quantity, original, print } = item ?? {};
   if (!product.sizes.some(entry => entry.id === size) ||
       !['horizontal', 'vertical'].includes(orientation) ||
-      !Number.isInteger(quantity) || quantity < 1 || quantity > product.maxQuantity ||
-      typeof artwork !== 'string' || artwork.length > 8 * 1024 * 1024 ||
-      !/^[A-Za-z0-9+/]+={0,2}$/.test(artwork)) {
+      !Number.isInteger(quantity) || quantity < 1 || quantity > product.maxQuantity) {
     throw new CheckoutError(400, 'One of the shirt designs could not be accepted.');
   }
-  const png = Buffer.from(artwork, 'base64');
-  if (png.length < 33 || png.subarray(0, 16).toString('hex') !== '89504e470d0a1a0a0000000d49484452' ||
-      ![png.readUInt32BE(16), png.readUInt32BE(20)].every(value => value > 0 && value <= 1200)) {
-    throw new CheckoutError(400, 'One of the print files is not a supported PNG.');
-  }
-  return { size, orientation, quantity, artwork, color: product.color, unitPrice: product.price };
+  return {
+    size, orientation, quantity, color: product.color, unitPrice: product.price,
+    original: artworkReference(original, 'original'),
+    print: artworkReference(print, 'print'),
+  };
 }
 
 async function stripe(path, options = {}) {
@@ -121,18 +113,36 @@ function limitCheckout(request) {
   }
   const address = request.socket.remoteAddress;
   const entry = checkoutLimits.get(address) ?? { count: 0, until: now + 60000 };
-  if (++entry.count > 30 || checkoutLimits.size >= 10000) {
+  if (++entry.count > 45 || checkoutLimits.size >= 10000) {
     throw new CheckoutError(429, 'Too many checkout attempts. Try again in a minute.');
   }
   checkoutLimits.set(address, entry);
 }
 
-async function createSession(request, policyVersion) {
-  if (request.headers.origin !== origin || request.headers['content-type'] !== 'application/json') {
+function requireStorefront(request, type) {
+  if (!allowedOrigins.includes(request.headers.origin) || request.headers['content-type'] !== type) {
     throw new CheckoutError(403, 'Open checkout from the storefront.');
   }
   limitCheckout(request);
-  const input = parseJSON(await body(request, maxBody));
+}
+
+async function uploadArtwork(request, url, policyVersion) {
+  requireStorefront(request, 'application/octet-stream');
+  const attempt = url.searchParams.get('attempt');
+  const kind = url.searchParams.get('kind');
+  if (request.headers['x-pawlaroid-policy'] !== policyVersion) {
+    throw new CheckoutError(409, 'Reload the cart and acknowledge the current policies to continue.');
+  }
+  if (!attemptPattern.test(attempt ?? '') || !['original', 'print'].includes(kind)) {
+    throw new CheckoutError(400, 'An order image could not be accepted.');
+  }
+  const maxBytes = kind === 'original' ? product.upload.bytes : 8 * 1024 * 1024;
+  return stageArtwork(directory, attempt, kind, await body(request, maxBytes));
+}
+
+async function prepareOrder(request, policyVersion) {
+  requireStorefront(request, 'application/json');
+  const input = parseJSON(await body(request, 64 * 1024));
   if (input?.accepted !== true || input.version !== policyVersion) {
     throw new CheckoutError(409, 'Reload the cart and acknowledge the current policies to continue.');
   }
@@ -142,7 +152,23 @@ async function createSession(request, policyVersion) {
   }
   const items = input.items.map(validateItem);
   const currency = product.currency.toLowerCase();
-  const id = createHash('sha256').update(JSON.stringify([input.attempt, mode, policyVersion, currency, items])).digest('hex');
+  const subtotal = items.reduce((total, item) => total + item.quantity * item.unitPrice, 0);
+  const shipping = shippingFor(subtotal);
+  const id = createHash('sha256').update(JSON.stringify([input.attempt, mode, policyVersion, currency, items, product.shipping.country, shipping])).digest('hex');
+  const existing = await readRecord(id, 'order');
+  if (existing) return existing;
+  const order = {
+    id, currency, livemode: live, checkoutMode: mode, subtotal, shipping,
+    items: await archiveArtwork(directory, id, input.attempt, items),
+    policyAcknowledgment: { version: policyVersion, acceptedAt: new Date().toISOString() },
+  };
+  await saveRecord(id, 'order', order);
+  return readRecord(id, 'order');
+}
+
+async function createSession(request, policyVersion) {
+  const order = await prepareOrder(request, policyVersion);
+  const { id, currency, items, shipping } = order;
   const previous = await readRecord(id, 'session');
   if (previous) {
     const session = await stripe('/' + previous.id);
@@ -151,15 +177,8 @@ async function createSession(request, policyVersion) {
     return { expired: true };
   }
 
-  const order = {
-    id, items, currency, livemode: live,
-    subtotal: items.reduce((total, item) => total + item.quantity * item.unitPrice, 0),
-    policyAcknowledgment: { version: policyVersion, acceptedAt: new Date().toISOString() },
-  };
-  await saveRecord(id, 'order', order);
   // Stripe can evict idempotency keys after 24 hours. Keep ambiguous retries inside that window.
-  const savedOrder = await readRecord(id, 'order');
-  if (Date.now() - Date.parse(savedOrder.policyAcknowledgment.acceptedAt) > 23 * 60 * 60 * 1000) {
+  if (Date.now() - Date.parse(order.policyAcknowledgment.acceptedAt) > 23 * 60 * 60 * 1000) {
     throw new CheckoutError(409, 'This checkout needs review. Contact Pawlaroid before attempting another payment.');
   }
   const params = new URLSearchParams({
@@ -170,9 +189,13 @@ async function createSession(request, policyVersion) {
     'payment_intent_data[metadata][pawlaroid_order]': id,
     'automatic_tax[enabled]': automaticTax,
     'adaptive_pricing[enabled]': 'false',
+    'shipping_address_collection[allowed_countries][]': product.shipping.country,
+    'shipping_options[0][shipping_rate_data][type]': 'fixed_amount',
+    'shipping_options[0][shipping_rate_data][display_name]': shipping === 0 ? 'Free U.S. shipping' : 'U.S. shipping',
+    'shipping_options[0][shipping_rate_data][fixed_amount][amount]': String(shipping),
+    'shipping_options[0][shipping_rate_data][fixed_amount][currency]': currency,
+    'shipping_options[0][shipping_rate_data][tax_behavior]': 'exclusive',
   });
-  countries.forEach(country => params.append('shipping_address_collection[allowed_countries][]', country));
-  shippingRates.forEach((rate, index) => params.set('shipping_options[' + index + '][shipping_rate]', rate));
   items.forEach((item, index) => {
     const field = 'line_items[' + index + ']';
     params.set(field + '[quantity]', String(item.quantity));
@@ -211,7 +234,8 @@ async function handleWebhook(request) {
   if (!order) return;
   const savedSession = await readRecord(id, 'session');
   if ((savedSession && savedSession.id !== session.id) || session.amount_subtotal !== order.subtotal ||
-      session.currency !== order.currency || order.livemode !== session.livemode) {
+      session.currency !== order.currency || order.livemode !== session.livemode ||
+      (order.shipping !== undefined && (session.shipping_cost?.amount_subtotal ?? 0) !== order.shipping)) {
     throw new Error('Stripe payment does not match saved order ' + id);
   }
   // A signed webhook can recover the session if Stripe created it but the API response was lost.
@@ -227,6 +251,13 @@ async function handleWebhook(request) {
 
 export async function checkoutRequest(request, response, url, policyVersion) {
   try {
+    if (directory && request.method === 'PUT' && url.pathname === '/api/checkout/artwork') {
+      return json(response, 200, await uploadArtwork(request, url, policyVersion));
+    }
+    if (directory && !key && request.method === 'POST' && url.pathname === '/api/checkout/demo-order') {
+      const order = await prepareOrder(request, policyVersion);
+      return json(response, 200, { id: 'DEMO-' + order.id.slice(0, 8).toUpperCase(), archiveId: order.id });
+    }
     if (!key) throw new CheckoutError(404, 'Stripe checkout is unavailable.');
     if (request.method === 'POST' && url.pathname === '/api/checkout/session') {
       return json(response, 200, await createSession(request, policyVersion));
@@ -245,6 +276,7 @@ export async function checkoutRequest(request, response, url, policyVersion) {
     }
     throw new CheckoutError(404, 'Checkout endpoint could not be found.');
   } catch (error) {
+    if (error instanceof InvalidArtwork) return json(response, 400, { error: error.message });
     if (!(error instanceof CheckoutError)) console.error('Checkout error', error.code ?? error.message);
     json(response, error.status ?? 500, { error: error.status ? error.message : 'Checkout is temporarily unavailable. Try again.' });
   }

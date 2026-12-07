@@ -46,7 +46,7 @@ export function dimensions(buffer) {
   return null;
 }
 
-function isHeif(buffer) {
+export function isHeif(buffer) {
   const view = new DataView(buffer);
   if (view.byteLength < 16 || view.getUint32(4) !== 0x66747970) return false; // ftyp
   const boxSize = view.getUint32(0);
@@ -85,12 +85,13 @@ export async function readPhoto(file) {
   if (!allowedDimensions(header.width, header.height)) {
     throw new Error('These image dimensions are unsupported. Try a smaller copy of the photo.');
   }
-  blob ??= new Blob([buffer], { type: header.mime });
+  const original = new Blob([buffer], { type: blob ? 'image/heic' : header.mime });
+  blob ??= original;
   let image;
   try {
     image = await createImageBitmap(blob, { imageOrientation: 'from-image' });
     if (allowedDimensions(image.width, image.height)) {
-      return { blob, width: image.width, height: image.height };
+      return { blob, original, width: image.width, height: image.height };
     }
   } catch {
     throw new Error('This photo could not be opened. Try exporting a new JPEG or PNG.');

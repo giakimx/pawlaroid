@@ -29,9 +29,6 @@ export async function loadPolicyContent() {
     const [beforeChart, afterChart] = source.split(/<!-- SIZE_CHART:[\s\S]*?-->/);
     return [section.id, {
       html: render(beforeChart),
-      ...(section.id === 'returns-refunds'
-        ? { finalSale: render(source.split(/^## Final sale\s*$/m)[1].trim().split(/\n\s*\n/)[0]) }
-        : {}),
       afterChart: afterChart === undefined ? null : render(afterChart),
     }];
   })));

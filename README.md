@@ -35,20 +35,32 @@ Start with a Stripe test key. Set these values through the host's secret configu
 | `STRIPE_WEBHOOK_SECRET` | Signing secret for the endpoint in the same mode |
 | `PAWLAROID_PUBLIC_URL` | Storefront origin, such as `http://127.0.0.1:4173` in test mode, or the public HTTPS storefront URL in live mode |
 | `PAWLAROID_ORDER_DIR` | Private, persistent directory for artwork and order records outside any web root |
-| `STRIPE_SHIPPING_COUNTRIES` | Approved comma-separated two-letter Stripe shipping country codes |
-| `STRIPE_SHIPPING_RATES` | Approved comma-separated Stripe Shipping Rate IDs in the same mode |
 | `STRIPE_AUTOMATIC_TAX` | `true` to use configured Stripe Tax or `false` according to the approved tax setup |
 | `PAWLAROID_BIND_HOST` | Optional listen address for the deployment environment. Defaults to loopback. |
 
 Subscribe `/api/checkout/webhook` to `checkout.session.completed` and `checkout.session.async_payment_succeeded`. For local test mode, forward those events with Stripe CLI and use the signing secret it displays. Complete a test checkout and confirm that the customer return shows payment received and all three private records share the same order ID.
 
-The `.order.json` record holds the saved print PNGs as base64, variant choices, quantities, and the policy version and acceptance time. The `.session.json` and `.payment.json` records reference the Stripe session and verified payment. For manual fulfillment, use that session in Stripe for shipping details and decode each order item's `artwork` to a PNG. Fulfill only orders with a matching payment record. Use persistent storage for these records and apply the approved retention policy to both completed and abandoned orders.
+Stripe and the cart share the U.S. shipping rule in `src/config.js`. The standard rate is $3.99 and shipping is free when the merchandise subtotal exceeds $100 before tax.
+
+At checkout, Pawlaroid stores the original file byte for byte and the processed print PNG before opening the Stripe payment page. The order folder holds `line-01-original.<ext>` and `line-01-print.png` for the first design, with a numbered pair for each additional design. The adjacent `.order.json` maps those files to the size, orientation, and quantity and records the policy acknowledgment. Print PNGs are sized for 300 DPI within the configured 4 × 4 inch envelope and carry 300 DPI metadata. A small original can still limit print detail.
+
+For manual fulfillment, match the order ID to its `.payment.json` and send the corresponding print PNG and variant details to the supplier. Use the Stripe session for shipping details. A stored order record alone does not indicate payment. Original uploads can contain location or other photo metadata, so keep them private unless the supplier specifically needs the original. Older cart designs need the original photo uploaded again because the editor did not always keep it.
+
+### Storage and hosting
+
+To try the archive without Stripe, start the Node app with `PAWLAROID_ORDER_DIR="$PWD/orders" npm start`, upload a new photo, and place a simulated order. Demo records are marked `checkoutMode: "demo"` and have no payment record. The static Vercel build does not store files.
+
+For an initial live store, deploy the Node app to a paid Render web service, set `PAWLAROID_BIND_HOST=0.0.0.0`, and point `PAWLAROID_ORDER_DIR` to a mounted persistent disk outside the web root. Before taking orders, configure offsite backups, restrict operator access, and apply an approved retention policy to paid orders and abandoned checkout files. The `.staged/` folder holds uploads made during checkout. Its old entries can be removed once they are outside the retry window because archived files are self-contained. Use the print file for production after verifying the supplier's color and size requirements.
+
+### Verify the Google Drive connection
+
+Set `PAWLAROID_DRIVE_FOLDER_ID` to the ID of the fulfillment folder on a Workspace Shared Drive and `GOOGLE_APPLICATION_CREDENTIALS` to the path of the service account JSON key. For local use, put those settings in the ignored `.env.drive.local` file and keep the JSON key in the ignored `.secrets/` folder. Run `npm run drive:check`. It checks that the service account can access the destination and add files. It does not create folders or upload customer files.
 
 ## Configuration
 
-Edit [src/config.js](src/config.js) to set the product name, price in minor units, currency, sizes and measurements, quantity cap, prototype batch count, upload limits, zoom range, frame proportions, print envelope, target DPI, and chest placement. The price shown in the prototype is $32 USD. The working print envelope is 4 × 4 inches at 300 DPI, with soft warnings for low effective resolution.
+Edit [src/config.js](src/config.js) to set the product name, price in minor units, currency, sizes and measurements, quantity cap, prototype batch count, upload limits, zoom range, frame proportions, print envelope, target DPI, and chest placement. The price shown in the prototype is $35 USD. The working print envelope is 4 × 4 inches at 300 DPI, with soft warnings for low effective resolution.
 
-The browser stores the original photo, normalized crop settings, selected size, and separately rendered artwork PNG. The mockup layers that artwork geometry over the supplied blank front. The production file format, color requirements, physical output, and DPI metadata still need printer verification. Clear this site's browser data to delete local photos and orders.
+The browser stores the original photo, normalized crop settings, selected size, and separately rendered artwork PNG. The mockup layers that artwork geometry over the supplied blank front. The production file format, color requirements, and physical output still need printer verification. Clear this site's browser data to delete local photos and orders. This does not delete server archives.
 
 ## Checks
 

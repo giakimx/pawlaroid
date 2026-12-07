@@ -6,4 +6,5 @@ test-output/
 orders/
 .env
 .env.*
+.secrets/
 dist/

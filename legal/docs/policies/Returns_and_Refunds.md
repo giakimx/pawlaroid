@@ -8,9 +8,9 @@ Show final-sale notice and policy link before payment, and save the approved ord
 
 Each Pawlaroid tee is individually made using your photo and chosen design. Because it is personalized for you, it cannot be resold.
 
-## Final sale
+## Sales of personalized items
 
-We do not accept returns, refunds or size exchanges for change of mind, customer-selected sizes, or photo and crop choices approved at checkout.
+Because each tee is made to order, we do not accept returns, refunds or size exchanges for change of mind, customer-selected sizes, or photo and crop choices approved at checkout.
 
 Please review your design and our [Size & Care Guide](/policies#size-care-guide) before placing an order.
 
@@ -36,7 +36,7 @@ Normal wear, damage caused after delivery, and damage resulting from improper ca
 
 ## Order cancellations
 
-Contact us as soon as possible if you need to cancel or change an order. Requests may be accommodated before production begins. Once production has started, personalized orders ordinarily cannot be canceled or changed.
+See our [Shipping & Delivery Policy](/policies#shipping-delivery) for the cancellation request deadline and how to contact us. For other order changes, contact us as soon as possible. Changes may be possible before production begins.
 
 If we cannot fulfill your order, we will refund the unfulfilled portion. Shipment delays are handled under our [Shipping & Delivery Policy](/policies#shipping-delivery).
 

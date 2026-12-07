@@ -1,6 +1,6 @@
 import { instagramUrl, legalOperatorName, policyGroups, policyUrl } from './policies.js';
 import { flashPresetVersion } from './flash-preset.js';
-import { money, product } from './config.js';
+import { money, product, shippingFor } from './config.js';
 import { artworkBlob, centered, cropFor, drawArtwork, frameFor, readPhoto } from './image.js';
 import { load, save } from './storage.js';
 
@@ -8,6 +8,7 @@ const app = document.querySelector('#app');
 const blankShirt = '/assets/mockups/white-tee-blank-front.png';
 const bag = '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4.5 8h15l1 13h-17l1-13Z"/><path d="M8.5 10V6a3.5 3.5 0 0 1 7 0v4"/></svg>';
 const photosIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h11a2 2 0 0 1 2 2v10"/><rect x="3" y="7" width="15" height="13" rx="2"/><circle cx="8" cy="11.5" r="1"/><path d="m4 18 4-4 3 2 3-4 4 4"/></svg>';
+const pencilIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4.5-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20Z"/></svg>';
 const backShirt = '/assets/mockups/white-tee-blank-back.png';
 const chevron = '<span class="mockup-chevron" aria-hidden="true"></span>';
 const arrow = '<span aria-hidden="true">→</span>';
@@ -21,6 +22,7 @@ let bitmap;
 let urls = [];
 let queue = Promise.resolve();
 let acknowledgment = null;
+const mobileLayout = window.matchMedia('(max-width: 720px)');
 const designDemo = document.querySelector('meta[name="pawlaroid-mode"]')?.content === 'design-demo';
 const policyContentRequest = designDemo ? Promise.resolve(null) : fetch('/policy-content.json')
   .then(response => response.ok ? response.json() : null)
@@ -35,6 +37,7 @@ try {
 const policyContent = await policyContentRequest;
 const stripeActive = ['test', 'live'].includes(policyContent?.checkoutMode);
 const checkoutUnavailable = policyContent?.checkoutMode === 'unavailable';
+const storesOrderFiles = policyContent?.storesOrderFiles === true;
 let stripeOrder = null;
 const paymentReference = () => route().searchParams.get('order');
 
@@ -42,26 +45,41 @@ function localLineKey({ id, revision, size, orientation, quantity }) {
   return JSON.stringify([id, revision, size, orientation, quantity]);
 }
 
-async function stripeCheckout() {
-  const items = await Promise.all(state.cart.map(async ({ size, orientation, quantity, artwork }) => {
-    const data = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result.split(',')[1]);
-      reader.onerror = reject;
-      reader.readAsDataURL(artwork);
+async function checkoutJSON(url, options) {
+  const response = await fetch(url, options);
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error);
+  return result;
+}
+
+async function submitOrderFiles(attempt, endpoint) {
+  if (state.cart.length > 10) throw new Error('Checkout supports up to 10 different designs per order.');
+  if (state.cart.some(item => !item.source?.original)) {
+    throw new Error('Edit each older design and upload its original photo again before checking out.');
+  }
+  const items = [];
+  for (const { size, orientation, quantity, source, artwork } of state.cart) {
+    const upload = (kind, file) => checkoutJSON(`/api/checkout/artwork?attempt=${attempt}&kind=${kind}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Pawlaroid-Policy': acknowledgment.version },
+      body: file,
     });
-    return { size, orientation, quantity, artwork: data };
-  }));
+    const original = await upload('original', source.original);
+    const print = await upload('print', artwork);
+    items.push({ size, orientation, quantity, original, print });
+  }
+  return checkoutJSON(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items, attempt, accepted: true, version: acknowledgment.version }),
+  });
+}
+
+async function stripeCheckout() {
   let attempt = sessionStorage.getItem('pawlaroid-checkout-attempt') ?? crypto.randomUUID();
   for (let retry = 0; retry < 2; retry++) {
     sessionStorage.setItem('pawlaroid-checkout-attempt', attempt);
-    const response = await fetch('/api/checkout/session', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items, attempt, accepted: true, version: acknowledgment.version }),
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error);
+    const result = await submitOrderFiles(attempt, '/api/checkout/session');
     if (result.expired) {
       attempt = crypto.randomUUID();
       continue;
@@ -118,20 +136,32 @@ function navigate(path, replace = false) {
   render(true);
 }
 
+function restartDesign(path, replace = false) {
+  const edits = { ...state.edits };
+  if (route().pathname === '/create' && editId()) delete edits[editId()];
+  state = { ...state, draft: emptyDesign(), edits };
+  notice = '';
+  navigate(path, replace);
+  storeDraft();
+}
+
 function action(label, name, classes = '', extra = '') {
   return `<button type="button" class="${classes}" data-action="${name}" ${extra}>${label}</button>`;
 }
 
-function link(label, href, classes = '') {
-  return `<a class="${classes}" data-route href="${href}">${label}</a>`;
+function link(label, href, classes = '', extra = '') {
+  return `<a class="${classes}" data-route href="${href}" ${extra}>${label}</a>`;
 }
 
 function header() {
   const count = state.cart.reduce((sum, item) => sum + item.quantity, 0);
-  return `<header class="site-header">
-    ${link('<img src="/assets/logos/logo-black.svg" alt="Pawlaroid home" width="146" height="35">', '/', 'brand')}
-    ${designDemo ? '' : action(`${bag}<span>Bag <span aria-hidden="true">·</span> <span class="bag-count">${count}</span></span>`, 'open-bag', 'bag-link', 'aria-haspopup="dialog" aria-controls="bag-drawer"')}
-  </header>`;
+  return `<div class="site-masthead">
+    ${designDemo ? '' : `<p class="shipping-banner">Free shipping to U.S. over ${money(product.shipping.freeOver).replace(/\.00$/, '')}</p>`}
+    <header class="site-header">
+      ${link('<img src="/assets/logos/logo-black.svg" alt="Pawlaroid home" width="146" height="35">', '/', 'brand', 'data-restart')}
+      ${designDemo ? '' : action(`${bag}<span>Bag <span aria-hidden="true">·</span> <span class="bag-count">${count}</span></span>`, 'open-bag', 'bag-link', 'aria-haspopup="dialog" aria-controls="bag-drawer"')}
+    </header>
+  </div>`;
 }
 
 const [customerCare, legal] = policyGroups;
@@ -155,9 +185,12 @@ function landing() {
   return `<main id="main" tabindex="-1">
     <section class="hero">
       <div class="hero-tees" role="img" aria-label="White Pawlaroid tee with examples of framed pet photos">${frames}</div>
-      <h1>${designDemo ? 'Try a pet photo on a tee' : 'Let’s make your new favorite tee'}</h1>
+      <div class="hero-copy">
+        ${designDemo ? '<h1>Try a pet photo on a tee</h1>' : `<h1 class="hero-storefront-title">Your new favorite<br>designer tee</h1>
+        <p class="hero-price">Timeless polaroid-style for ${money().replace(/\.00$/, '')}</p>`}
+      </div>
       <div class="hero-actions">
-        ${link(`Start with a photo ${chevron}`, createUrl(state.draft.step, null), 'button hero-button')}
+        ${link(`Start with a photo ${chevron}`, createUrl(1, null), 'button hero-button', 'data-restart')}
       </div>
     </section>
   </main>`;
@@ -175,18 +208,20 @@ function progress(step, reachedStep) {
 }
 
 function uploadView() {
-  return `<section class="upload-panel">
-    <p class="eyebrow">STEP 01 / 03</p><h1>Choose a pet photo.</h1>
-    <p>Any photo works! We'll turn it into a Polaroid.</p>
-    <p class="fine photo-privacy">Your photo is processed and saved in this browser for your design. ${designDemo ? '' : 'Pawlaroid uses submitted photos for order preparation, fulfillment, and support.'} ${link('Privacy Policy', policyUrl('privacy-policy'))}</p>
-    <div class="drop-zone" data-drop>
-      <div class="upload-icon">${photosIcon}</div>
-      <p class="drop-title">Drop your photo here</p>
-      <p class="muted upload-formats">JPEG, PNG or HEIC · up to ${product.upload.bytes / 1048576} MB</p>
-      <label class="button primary browse">Upload photos<input id="photo" type="file" accept="image/jpeg,image/png,image/heic,image/heif,.jpeg,.jpg,.png,.heic,.heif"></label>
+  return `<section class="upload-stage" aria-labelledby="upload-title">
+    <img class="upload-tee" src="${blankShirt}" alt="" width="1400" height="1400" fetchpriority="high">
+    <div class="upload-panel">
+      <p class="eyebrow">STEP 01 / 03</p><h1 id="upload-title">Choose a pet photo.</h1>
+      <p>Any photo works! We'll turn it into a Polaroid.</p>
+      <div class="drop-zone" data-drop>
+        <div class="upload-icon" aria-hidden="true">${photosIcon}</div>
+        <p class="drop-title">Drop your photo here</p>
+        <p class="muted upload-formats">JPEG, PNG or HEIC · up to ${product.upload.bytes / 1048576} MB</p>
+        <label class="button primary browse">Upload a photo<input id="photo" type="file" accept="image/jpeg,image/png,image/heic,image/heif,.jpeg,.jpg,.png,.heic,.heif"></label>
+      </div>
+      ${design().source ? link('Back to your photo', createUrl(2), 'text-link') : ''}
+      <p id="upload-status" role="status" class="muted"></p>
     </div>
-    ${design().source ? link('Back to your photo', createUrl(2), 'text-link') : ''}
-    <p id="upload-status" role="status" class="muted"></p>
   </section>`;
 }
 
@@ -195,7 +230,7 @@ function cropView(item) {
     <div class="photo-column"><div class="preview-stage crop-stage">
       <p id="developing-photo" role="status">Developing your photo…</p>
       <canvas hidden id="artwork" class="crop-preview" tabindex="0" role="img" aria-label="Framed pet photo. Drag or use arrow keys to reposition." aria-describedby="crop-help"></canvas>
-    </div>${link(photosIcon + ' Try different image', createUrl(1), 'text-link replace-photo')}</div>
+    </div>${link(photosIcon + ' Try different image', createUrl(1), 'text-link photo-action replace-photo')}</div>
     <section class="studio-controls">
       <p class="eyebrow">STEP 02 / 03</p><h1>Edit your pawlaroid photo</h1>
       <fieldset><legend>Photo orientation</legend>
@@ -206,7 +241,7 @@ function cropView(item) {
         <input id="zoom" type="range" min="1" max="${product.maxZoom}" step="0.01" value="${item.crop.zoom}">
       </div>
       <div class="crop-instructions">
-        <p id="crop-help" class="muted fine"><strong>Drag the photo to adjust the crop</strong></p>
+        <p id="crop-help" class="muted fine"><strong class="crop-pointer-help">Drag the photo to adjust the crop</strong><strong class="crop-touch-help">Pinch to zoom and drag to adjust the crop</strong></p>
         ${action('Reset crop', 'reset', 'text-link')}
       </div>
       <p id="quality" class="quality fine" role="status" hidden></p>
@@ -273,7 +308,7 @@ function reviewView(item, editing) {
         <div id="shirt-back" data-back hidden>${teeBack()}</div>
         ${action(chevron, 'flip-tee', 'mockup-toggle', 'aria-controls="shirt-front shirt-back" aria-label="Show back of T-shirt"')}
       </div>
-      ${link('Edit photo', createUrl(2), 'text-link')}
+      ${link(pencilIcon + ' Edit photo', createUrl(2), 'text-link photo-action')}
     </div>
     <section class="studio-controls">
       <p class="eyebrow">STEP 03 / 03</p><h1>Your Pawlaroid Tee</h1>
@@ -291,7 +326,7 @@ function reviewView(item, editing) {
       </div>`}
       <details class="size-guide"><summary>Size guide</summary>
         ${sizeGuideChart()}
-        ${designDemo ? '' : link('Fit and care instructions', policyUrl('size-care-guide'))}
+        ${designDemo ? '' : link('Fit and care instructions', policyUrl('size-care-guide'), 'fine')}
       </details>
     </section>
   </div>`;
@@ -300,7 +335,7 @@ function reviewView(item, editing) {
 function creation() {
   const item = design();
   const step = currentStep();
-  return `<main id="main" tabindex="-1" class="shell studio">
+  return `<main id="main" tabindex="-1" class="shell studio${step === 1 ? ' studio-upload' : ''}">
     ${progress(step, item.source ? Math.max(step, item.step) : 1)}
     ${step === 1 ? uploadView() : step === 2 ? cropView(item) : reviewView(item, !!state.edits[editId()])}
   </main>`;
@@ -316,6 +351,24 @@ const hasAcknowledgedPolicies = () => acknowledgment?.cart === state.cart;
 
 const subtotal = items => items.reduce((sum, item) => sum + product.price * item.quantity, 0);
 
+function orderTotals(itemsSubtotal, shipping = shippingFor(itemsSubtotal)) {
+  return `<dl class="order-totals">
+    <div><dt>Subtotal</dt><dd>${money(itemsSubtotal)}</dd></div>
+    <div><dt>U.S. shipping</dt><dd>${shipping === 0 ? 'Free' : money(shipping)}</dd></div>
+    <div><dt>Total before tax</dt><dd>${money(itemsSubtotal + shipping)}</dd></div>
+  </dl>`;
+}
+
+const paymentBadges = [
+  ['apple_pay', 'Apple Pay'],
+  ['diners_club', 'Diners Club'],
+  ['discover', 'Discover'],
+  ['google_pay', 'Google Pay'],
+  ['jcb', 'JCB'],
+  ['master', 'Mastercard'],
+  ['visa', 'Visa'],
+];
+
 function bagDrawerContent() {
   return `<div class="bag-drawer-layout">
     <header class="bag-drawer-header">
@@ -330,8 +383,11 @@ function bagDrawerContent() {
       </li>`).join('')}</ul>` : '<p>Your bag is empty.</p>'}
     </div>
     <div class="bag-drawer-actions">
-      ${state.cart.length ? `<div class="total"><span>Subtotal</span><strong>${money(subtotal(state.cart))}</strong></div>` : ''}
+      ${state.cart.length ? orderTotals(subtotal(state.cart)) : ''}
       ${link('Go to cart ' + arrow, '/cart', 'button primary')}
+      <ul class="payment-badges" aria-label="Payment method icons">
+        ${paymentBadges.map(([file, name]) => `<li><img src="/assets/payment/${file}.svg" alt="${name}" width="38" height="24"></li>`).join('')}
+      </ul>
     </div>
   </div>`;
 }
@@ -339,8 +395,12 @@ function bagDrawerContent() {
 function cart() {
   if (!state.cart.length) return `<main id="main" tabindex="-1" class="shell empty"><p class="eyebrow">YOUR BAG</p><h1>Your bag is empty.</h1><p>Turn a favorite pet photo into your first Pawlaroid tee.</p>${link('Create a shirt ' + arrow, createUrl(state.draft.step, null), 'button primary')}</main>`;
   return `<main id="main" tabindex="-1" class="shell">
-    <h1 class="eyebrow bag-heading">YOUR BAG</h1>
-    <div class="cart-grid"><ul class="cart-lines">
+    <div class="cart-grid">
+      <div class="cart-heading">
+        <h1 class="eyebrow bag-heading">YOUR BAG</h1>
+        ${action('<svg class="add-shirt-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor"><circle cx="10" cy="10" r="9"/><path d="M6 10h8m-4-4v8" stroke-width="1.5" stroke-linecap="round"/></svg> Make another shirt', 'new', 'button add-shirt')}
+      </div>
+      <ul class="cart-lines">
       ${state.cart.map(item => `<li class="cart-item" data-item="${item.id}">
         ${tee(item)}
         <div class="line-details"><h2>${product.name}</h2>
@@ -364,9 +424,9 @@ function cart() {
       </li>`).join('')}
     </ul>
     <aside class="summary"><h2>Order summary</h2>
-      <div class="total"><span>Subtotal</span><strong>${money(subtotal(state.cart))}</strong></div>
-      <p class="fine muted">${checkoutUnavailable ? 'Online checkout is coming soon.' : 'Shipping and tax will be calculated at checkout.'}</p>
-      ${stripeActive ? '<p class="fine">Your framed photo is saved with your order so we can print your shirt.</p>' : ''}
+      ${orderTotals(subtotal(state.cart))}
+      <p class="fine muted">${checkoutUnavailable ? 'Online checkout is coming soon.' : 'Applicable tax is shown at checkout.'}</p>
+      ${storesOrderFiles ? '<p class="fine">Your original photo and print file are saved privately with your order.</p>' : ''}
       ${policyContent?.checkoutMode === 'test' ? '<p class="fine">Stripe test mode. No real payment is collected.</p>' : ''}
       <div class="checkout-policies">
         <label class="policy-acknowledgment">
@@ -375,7 +435,6 @@ function cart() {
         </label>
         ${policyContent ? '' : '<p>Policies could not be loaded. Reload this page to continue.</p>'}
       </div>
-      ${action('<svg class="add-shirt-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor"><circle cx="10" cy="10" r="9"/><path d="M6 10h8m-4-4v8" stroke-width="1.5" stroke-linecap="round"/></svg> Make another shirt', 'new', 'button add-shirt')}
       ${action('Checkout ' + arrow, 'checkout', 'button primary', `id="cart-checkout" ${!checkoutUnavailable && hasAcknowledgedPolicies() ? '' : 'disabled'}`)}
     </aside></div>
   </main>`;
@@ -385,6 +444,8 @@ function checkout() {
   return `<main id="main" tabindex="-1" class="shell narrow">
     <p class="eyebrow">PROTOTYPE · SIMULATED CHECKOUT</p><h1>Simulated checkout</h1>
     <p>This demo creates a local order reference. No payment, contact, or shipping information is collected.</p>
+    ${storesOrderFiles ? '<p>The original photo and print file are saved on the test server.</p>' : ''}
+    ${orderTotals(subtotal(state.cart))}
     <div class="actions">${action('Place simulated order ' + arrow, 'confirm', 'button primary')}${link('Cancel and return to cart', '/cart', 'text-link')}</div>
   </main>`;
 }
@@ -403,8 +464,9 @@ function success() {
   if (!order) return `<main id="main" tabindex="-1" class="shell narrow"><h1>No simulated order yet.</h1>${link('Back to cart', '/cart', 'button primary')}</main>`;
   return `<main id="main" tabindex="-1" class="shell narrow">
     <p class="eyebrow">PROTOTYPE · ORDER COMPLETE</p><h1>Simulated order placed.</h1>
-    <p>Order reference <strong>${order.id}</strong>. This demo order stays in this browser.</p>
+    <p>Order reference <strong>${order.id}</strong>. ${order.archiveId ? 'The original photo and print file were saved on the test server.' : 'This demo order stays in this browser.'}</p>
     <ul class="checkout-lines">${order.items.map(item => `<li><span>${product.name} · ${item.size} · ${item.orientation} × ${item.quantity}</span><strong>${money(item.unitPrice * item.quantity)}</strong></li>`).join('')}</ul>
+    ${order.shipping === undefined ? '' : orderTotals(order.subtotal, order.shipping)}
     ${link('Back to Pawlaroid', '/', 'button primary')}
   </main>`;
 }
@@ -436,7 +498,8 @@ const screens = { '/': landing, '/create': creation, '/cart': cart, '/checkout':
 
 function render(focus = false) {
   shirtZoom = null;
-  drag = null;
+  teeGesture = null;
+  cropGesture = null;
   const version = ++generation;
   bitmap?.close();
   bitmap = null;
@@ -634,12 +697,27 @@ async function handleAction(name, id) {
       break;
     case 'confirm': {
       if (!state.cart.length || !hasAcknowledgedPolicies()) break;
+      const itemsSubtotal = subtotal(state.cart);
       const order = {
         id: 'DEMO-' + crypto.randomUUID().slice(0, 8).toUpperCase(),
         items: state.cart.map(item => ({ ...item, unitPrice: product.price })),
+        subtotal: itemsSubtotal,
+        shipping: shippingFor(itemsSubtotal),
         policyAcknowledgment: { version: acknowledgment.version, acceptedAt: acknowledgment.acceptedAt },
       };
+      if (storesOrderFiles) {
+        const key = 'pawlaroid-demo-order-attempt';
+        const attempt = sessionStorage.getItem(key) ?? crypto.randomUUID();
+        sessionStorage.setItem(key, attempt);
+        try {
+          Object.assign(order, await submitOrderFiles(attempt, '/api/checkout/demo-order'));
+        } catch (error) {
+          message(error.message || 'The order files could not be saved. Try again.');
+          break;
+        }
+      }
       await commit({ ...state, cart: [], edits: {}, order });
+      if (storesOrderFiles) sessionStorage.removeItem('pawlaroid-demo-order-attempt');
       navigate('/order/success', true);
       break;
     }
@@ -657,6 +735,28 @@ function previewBackdropAt(event) {
 
 let pressedPreviewBackdrop = null;
 
+function flipTee(button) {
+  const preview = button.parentElement;
+  const front = preview.querySelector('[data-front]');
+  const back = preview.querySelector('[data-back]');
+  if (teeGesture?.stage === preview) {
+    teeGesture.shirt.style.removeProperty('transform');
+    preview.classList.remove('is-pinched');
+    teeGesture = null;
+  }
+  front.hidden = !front.hidden;
+  back.hidden = !back.hidden;
+  button.setAttribute('aria-label', front.hidden ? 'Show front of T-shirt' : 'Show back of T-shirt');
+  button.classList.toggle('on-back', front.hidden);
+  if (preview.matches('.tee-stage') && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const incoming = front.hidden ? back : front;
+    incoming.animate(
+      [{ transform: `translateX(${front.hidden ? '100%' : '-100%'})` }, { transform: 'translateX(0)' }],
+      { duration: 280, easing: 'ease-out' },
+    );
+  }
+}
+
 app.addEventListener('pointerdown', event => {
   pressedPreviewBackdrop = previewBackdropAt(event);
 });
@@ -672,7 +772,11 @@ app.addEventListener('click', async event => {
   const anchor = event.target.closest('[data-route], a[href^="/policies#"]');
   if (anchor && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
     event.preventDefault();
-    if (!busy) navigate(anchor.getAttribute('href'));
+    if (!busy) {
+      const path = anchor.getAttribute('href');
+      if (anchor.hasAttribute('data-restart')) restartDesign(path);
+      else navigate(path);
+    }
     return;
   }
   const button = event.target.closest('[data-action]');
@@ -684,20 +788,7 @@ app.addEventListener('click', async event => {
     return;
   }
   if (button.dataset.action === 'flip-tee') {
-    const front = button.parentElement.querySelector('[data-front]');
-    const back = button.parentElement.querySelector('[data-back]');
-    front.hidden = !front.hidden;
-    back.hidden = !front.hidden;
-    button.setAttribute('aria-label', front.hidden ? 'Show front of T-shirt' : 'Show back of T-shirt');
-    button.classList.toggle('on-back', front.hidden);
-    const reviewToggle = button.hasAttribute('aria-controls');
-    if (reviewToggle && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      const incoming = front.hidden ? back : front;
-      incoming.animate(
-        [{ transform: `translateX(${front.hidden ? '100%' : '-100%'})` }, { transform: 'translateX(0)' }],
-        { duration: 280, easing: 'ease-out' },
-      );
-    }
+    flipTee(button);
     return;
   }
   if (button.dataset.action === 'preview-item') {
@@ -779,6 +870,75 @@ app.addEventListener('change', ({ target }) => {
 });
 
 let shirtZoom = null;
+let teeGesture = null;
+let cropGesture = null;
+
+const pointerPoint = event => ({ x: event.clientX, y: event.clientY });
+
+function gestureMetrics(points) {
+  const [first, second] = points.values();
+  if (!second) return { ...first, distance: 0 };
+  return {
+    x: (first.x + second.x) / 2,
+    y: (first.y + second.y) / 2,
+    distance: Math.max(1, Math.hypot(second.x - first.x, second.y - first.y)),
+  };
+}
+
+function startTeeGesture(shirt, stage, event) {
+  if (teeGesture?.shirt !== shirt) {
+    const bounds = shirt.getBoundingClientRect();
+    teeGesture = { shirt, stage, bounds, points: new Map(), x: 0, y: 0, scale: 1 };
+  }
+  const gesture = teeGesture;
+  if (gesture.points.size >= 2) return;
+  if (!gesture.points.size) {
+    gesture.swipeStart = pointerPoint(event);
+    gesture.canSwipe = gesture.scale === 1;
+  } else {
+    gesture.canSwipe = false;
+  }
+  gesture.points.set(event.pointerId, pointerPoint(event));
+  gesture.start = { ...gestureMetrics(gesture.points), offsetX: gesture.x, offsetY: gesture.y, scale: gesture.scale };
+  shirt.setPointerCapture(event.pointerId);
+}
+
+function moveTeeGesture(event) {
+  const gesture = teeGesture;
+  if (!gesture?.points.has(event.pointerId)) return;
+  gesture.points.set(event.pointerId, pointerPoint(event));
+  const center = gestureMetrics(gesture.points);
+  const { start, bounds, stage, shirt } = gesture;
+  if (!center.distance && start.scale === 1) return;
+
+  const scale = center.distance ? Math.max(1, Math.min(3, start.scale * center.distance / start.distance)) : start.scale;
+  const ratio = scale / start.scale;
+  const anchorX = start.x - bounds.left - bounds.width / 2;
+  const anchorY = start.y - bounds.top - bounds.height / 2;
+  const maxX = bounds.width * (scale - 1) / 2;
+  const maxY = bounds.height * (scale - 1) / 2;
+  gesture.x = Math.max(-maxX, Math.min(maxX, center.x - start.x + anchorX * (1 - ratio) + start.offsetX * ratio));
+  gesture.y = Math.max(-maxY, Math.min(maxY, center.y - start.y + anchorY * (1 - ratio) + start.offsetY * ratio));
+  gesture.scale = scale;
+  stage.classList.toggle('is-pinched', scale > 1);
+  shirt.style.transform = scale === 1 ? '' : `translate(${gesture.x}px, ${gesture.y}px) scale(${scale})`;
+}
+
+function finishTeeGesture(event) {
+  const gesture = teeGesture;
+  if (!gesture?.points.delete(event.pointerId)) return;
+  if (gesture.points.size) {
+    gesture.start = { ...gestureMetrics(gesture.points), offsetX: gesture.x, offsetY: gesture.y, scale: gesture.scale };
+    return;
+  }
+  if (event.type !== 'pointerup' || !gesture.canSwipe) return;
+  const dx = event.clientX - gesture.swipeStart.x;
+  const dy = event.clientY - gesture.swipeStart.y;
+  if (Math.abs(dx) < 36 || Math.abs(dx) <= Math.abs(dy) * 1.3) return;
+  if ((dx < 0) === !gesture.stage.querySelector('[data-front]').hidden) {
+    flipTee(gesture.stage.querySelector('[data-action="flip-tee"]'));
+  }
+}
 
 function positionShirtZoom(event) {
   const { shirt, bounds } = shirtZoom;
@@ -790,6 +950,11 @@ function positionShirtZoom(event) {
 app.addEventListener('pointerdown', event => {
   const shirt = event.target.closest('.tee-stage .tee, .cart-preview-stage .tee');
   if (!shirt || event.button !== 0 || shirtZoom) return;
+  const reviewStage = shirt.closest('.tee-stage');
+  if (reviewStage && mobileLayout.matches && event.pointerType === 'touch') {
+    startTeeGesture(shirt, reviewStage, event);
+    return;
+  }
   event.preventDefault();
   shirtZoom = { shirt, bounds: shirt.getBoundingClientRect(), pointerId: event.pointerId };
   positionShirtZoom(event);
@@ -798,37 +963,67 @@ app.addEventListener('pointerdown', event => {
 });
 
 app.addEventListener('pointermove', event => {
+  moveTeeGesture(event);
   if (shirtZoom?.pointerId === event.pointerId) positionShirtZoom(event);
 });
 
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   app.addEventListener(type, event => {
+    finishTeeGesture(event);
     if (shirtZoom?.pointerId !== event.pointerId) return;
     shirtZoom.shirt.classList.remove('is-zoomed');
     shirtZoom = null;
   });
 }
 
-let drag = null;
+function startCropGesture(gesture) {
+  const { source, orientation, crop: transform } = design();
+  const crop = cropFor(source, orientation, transform);
+  gesture.start = { ...gestureMetrics(gesture.points), crop };
+}
+
 app.addEventListener('pointerdown', event => {
   if (!event.target.matches('.crop-preview') || !bitmap || event.button !== 0) return;
-  const item = design();
-  const crop = cropFor(item.source, item.orientation, item.crop);
-  const frame = frameFor(item.orientation);
-  const bounds = event.target.getBoundingClientRect();
-  drag = { id: event.pointerId, x: event.clientX, y: event.clientY, crop, scaleX: crop.width / (bounds.width * frame.photoWidth / frame.width), scaleY: crop.height / (bounds.height * frame.photoHeight / frame.height) };
-  event.target.setPointerCapture(event.pointerId);
+  const canvas = event.target;
+  if (cropGesture?.canvas !== canvas) cropGesture = { canvas, points: new Map() };
+  if (cropGesture.points.size >= 2) return;
+  cropGesture.points.set(event.pointerId, pointerPoint(event));
+  startCropGesture(cropGesture);
+  canvas.setPointerCapture(event.pointerId);
 });
 app.addEventListener('pointermove', event => {
-  if (event.pointerId !== drag?.id || !event.target.matches('.crop-preview')) return;
-  setCrop({ ...drag.crop, x: drag.crop.x - (event.clientX - drag.x) * drag.scaleX, y: drag.crop.y - (event.clientY - drag.y) * drag.scaleY }, 0.55);
+  const gesture = cropGesture;
+  if (!gesture?.points.has(event.pointerId)) return;
+  gesture.points.set(event.pointerId, pointerPoint(event));
+  const center = gestureMetrics(gesture.points);
+  const { start, canvas } = gesture;
+  const { source, orientation } = design();
+  const frame = frameFor(orientation);
+  const bounds = canvas.getBoundingClientRect();
+  const width = bounds.width * frame.photoWidth / frame.width;
+  const height = bounds.height * frame.photoHeight / frame.height;
+  const pictureX = bounds.left + bounds.width * frame.side / frame.width + width / 2;
+  const pictureY = bounds.top + bounds.height * frame.top / frame.height + height / 2;
+  const zoom = center.distance ? start.crop.zoom * center.distance / start.distance : start.crop.zoom;
+  const next = cropFor(source, orientation, { ...start.crop, zoom });
+  setCrop({
+    zoom: next.zoom,
+    x: start.crop.x + ((start.x - pictureX) * start.crop.width - (center.x - pictureX) * next.width) / width,
+    y: start.crop.y + ((start.y - pictureY) * start.crop.height - (center.y - pictureY) * next.height) / height,
+  }, 0.55);
 });
-app.addEventListener('lostpointercapture', event => {
-  if (event.pointerId !== drag?.id) return;
-  drag = null;
-  refreshArtwork();
-  storeDraft();
-});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  app.addEventListener(type, event => {
+    if (!cropGesture?.points.delete(event.pointerId)) return;
+    if (cropGesture.points.size) {
+      startCropGesture(cropGesture);
+      return;
+    }
+    cropGesture = null;
+    refreshArtwork();
+    storeDraft();
+  });
+}
 app.addEventListener('keydown', event => {
   if (!event.target.matches('.crop-preview') || !bitmap) return;
   const offset = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
@@ -844,13 +1039,16 @@ for (const type of ['dragover', 'dragleave', 'drop']) {
     const zone = event.target.closest('[data-drop]');
     if (!zone) return;
     event.preventDefault();
+    if (mobileLayout.matches) return;
     zone.classList.toggle('dragging', type === 'dragover');
     if (type === 'drop') upload(event.dataTransfer.files[0]);
   });
 }
 
 window.addEventListener('popstate', () => render(true));
-render();
+const reloadedEditor = route().pathname === '/create' && performance.getEntriesByType('navigation')[0]?.type === 'reload';
+if (reloadedEditor) restartDesign(createUrl(1, null), true);
+else render();
 if (stripeActive && route().pathname === '/order/success' && paymentReference()) {
   checkStripeOrder().then(() => {
     if (route().pathname === '/order/success') render();

@@ -1,7 +1,7 @@
 <!--
 AGENT / OWNER NOTES (not customer-facing)
 Route: /policies#shipping-delivery
-Before live checkout: confirm eligible destinations (recommended initial scope: contiguous US), shipping rates, carrier options, production lead time, transit estimates, batch schedule, and customs handling if applicable. Configure these centrally and display the applicable rate and expected ship date/window before payment. Do not invent numerical estimates or imply free shipping. No international shipping unless approved.
+Before live checkout: confirm carrier options, transit estimates, batch schedule, and any domestic service exceptions. No international shipping unless approved.
 Implement email notification and cancellation/refund workflow for missed shipment deadlines; use an owner-approved carrier claim process.
 Reference: https://www.ftc.gov/legal-library/browse/rules/mail-internet-or-telephone-order-merchandise-rule
 -->
@@ -11,15 +11,19 @@ Every Pawlaroid tee is made to order using your own photo. We're excited to get 
 
 ## Shipping destinations and costs
 
-Available shipping destinations and applicable shipping charges are shown at checkout. Any applicable taxes are displayed before you complete your purchase.
+We ship within the U.S. Shipping is $3.99 per order. Orders with a merchandise subtotal over $100 receive free U.S. shipping. The subtotal is calculated before shipping and tax. Any applicable taxes are shown at checkout.
 
 ## Production and delivery
 
 Your order is prepared after payment is confirmed. For limited drops, production may begin after the ordering period ends.
 
-Your expected shipment timeframe will be shown before you place your order. Production time and carrier transit time are separate, and delivery estimates may vary depending on your destination, holidays and carrier conditions.
+Because every tee is customized, it can take up to 3 weeks for your order to ship. Carrier transit time is additional and may vary by destination, holidays and carrier conditions.
 
 If we cannot ship within the promised timeframe, we will notify you, provide an updated shipping estimate if available, and offer the applicable option to agree to the delay or cancel for a refund.
+
+## Order cancellations
+
+To request a cancellation, email [hey.pawlaroid@gmail.com](mailto:hey.pawlaroid@gmail.com) within 24 hours of placing your order and include your order number. We can consider cancellation requests only within that window. Cancellation is not guaranteed once production has begun. This does not affect cancellation rights for shipping delays or rights required by law.
 
 ## Order tracking
 
