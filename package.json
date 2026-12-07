@@ -1,0 +1,18 @@
+{
+  "name": "pawlaroid",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:e2e": "node test/journey.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "heic-to": "1.6.7",
+    "marked": "18.4.0"
+  }
+}

@@ -1,0 +1,91 @@
+# Pawlaroid · Phase 1
+
+A local, responsive storefront prototype for a single personalized white T-shirt. It uses browser-native JavaScript, Canvas, and IndexedDB. The Node server serves the frontend files and supports direct links to the storefront routes.
+
+## Run locally
+
+Requires Node.js 22 or newer and a modern browser with IndexedDB and Canvas support. No credentials are required.
+
+```sh
+npm ci
+npm start
+```
+
+Open [http://127.0.0.1:4173](http://127.0.0.1:4173). To use a different port, run `PORT=4180 npm start`. Site data is scoped to the browser profile and origin, including the port.
+
+Select **Start with a photo**, upload a JPEG, PNG, or HEIC/HEIF, choose a photo orientation and adjust the crop. Select **Looks good**, choose a size, and save the shirt. Open the bag to edit the design, change its quantity, or acknowledge the terms and final-sale policy and continue to checkout. With no Stripe key configured, the site uses simulated checkout. Cancel returns to the bag.
+
+## Deploy the storefront to Vercel
+
+Run `npm run build` to generate the site in `dist/`. The build publishes the rendered policies, the HEIC decoder, and the storefront files. The Vercel configuration handles direct links and page refreshes.
+
+From this project folder, sign in with `vercel login` and link the folder to the Pawlaroid project with `vercel link`. Run `vercel deploy` for a preview and `vercel deploy --prod` to publish. Add `pawlaroid.co` under the project's Domains settings or use `vercel domains add pawlaroid.co <project>`. Follow the DNS values shown for that project and keep any existing email records in place.
+
+This static build disables checkout. The Stripe server below expects a private persistent filesystem. To accept payments from the Vercel storefront, connect a payment backend with durable private artwork and order storage and verify checkout in Stripe test mode.
+
+## Stripe Checkout
+
+Start with a Stripe test key. Set these values through the host's secret configuration or an ignored local file loaded by `node --env-file=.env server.mjs`.
+
+| Setting | Value |
+| --- | --- |
+| `STRIPE_SECRET_KEY` | Server-side Stripe secret or restricted key with Checkout Session access, for the intended mode |
+| `STRIPE_WEBHOOK_SECRET` | Signing secret for the endpoint in the same mode |
+| `PAWLAROID_PUBLIC_URL` | Storefront origin, such as `http://127.0.0.1:4173` in test mode, or the public HTTPS storefront URL in live mode |
+| `PAWLAROID_ORDER_DIR` | Private, persistent directory for artwork and order records outside any web root |
+| `STRIPE_SHIPPING_COUNTRIES` | Approved comma-separated two-letter Stripe shipping country codes |
+| `STRIPE_SHIPPING_RATES` | Approved comma-separated Stripe Shipping Rate IDs in the same mode |
+| `STRIPE_AUTOMATIC_TAX` | `true` to use configured Stripe Tax or `false` according to the approved tax setup |
+| `PAWLAROID_BIND_HOST` | Optional listen address for the deployment environment. Defaults to loopback. |
+
+Subscribe `/api/checkout/webhook` to `checkout.session.completed` and `checkout.session.async_payment_succeeded`. For local test mode, forward those events with Stripe CLI and use the signing secret it displays. Complete a test checkout and confirm that the customer return shows payment received and all three private records share the same order ID.
+
+The `.order.json` record holds the saved print PNGs as base64, variant choices, quantities, and the policy version and acceptance time. The `.session.json` and `.payment.json` records reference the Stripe session and verified payment. For manual fulfillment, use that session in Stripe for shipping details and decode each order item's `artwork` to a PNG. Fulfill only orders with a matching payment record. Use persistent storage for these records and apply the approved retention policy to both completed and abandoned orders.
+
+## Configuration
+
+Edit [src/config.js](src/config.js) to set the product name, price in minor units, currency, sizes and measurements, quantity cap, prototype batch count, upload limits, zoom range, frame proportions, print envelope, target DPI, and chest placement. The price shown in the prototype is $32 USD. The working print envelope is 4 × 4 inches at 300 DPI, with soft warnings for low effective resolution.
+
+The browser stores the original photo, normalized crop settings, selected size, and separately rendered artwork PNG. The mockup layers that artwork geometry over the supplied blank front. The production file format, color requirements, physical output, and DPI metadata still need printer verification. Clear this site's browser data to delete local photos and orders.
+
+## Checks
+
+```sh
+npm test
+npm run test:e2e
+```
+
+The browser test needs installed Chrome and loopback access. Set `CHROME_PATH` to point to another Chrome executable, `TEST_PORT` to override port 4174, or `PAWLAROID_SCREENSHOTS` to a directory for optional screenshots. The test launches its own server and uses a temporary Chrome profile.
+
+- Unit tests cover crop ratios and bounds, frame dimensions, and JPEG/PNG header parsing.
+- The Chrome test covers desktop and 320 px mobile emulation, unsupported and corrupt images, oversized dimensions, EXIF rotation, square PNGs, both orientations, reset, mouse/touch/keyboard panning, browser history, size gating, cart edit, quantity, removal, refresh persistence, checkout cancellation, and simulated confirmation.
+- Scripted timing measures the local automation path. The under-two-minute customer target still needs a timed human usability session.
+
+## Customer policies
+
+The seven Markdown documents in `legal/docs/policies/` supply the public policy copy. The server renders them at startup and removes HTML comments before serving the content. Update those source files and restart the server to preview policy edits. Footer links point to the section anchors on `/policies`. Both size guides use the inch and centimeter measurements in `src/config.js`.
+
+Changing the cart or reloading the app requires a fresh checkout acknowledgment. A simulated order records the policy version, acknowledgment timestamp, and order-item snapshot in the browser.
+
+## Policy launch requirements
+
+- Approve all policy copy and effective dates. Verify the registered operator name, jurisdiction, business contact details, and use of the Pawlaroid name before publication. The optional legal operator name in `src/policies.js` is unset.
+- Confirm launch destinations, rates, taxes, carriers, production and transit windows, batch timing, and any customs handling. Configure the real checkout disclosures, delay notifications and refunds, package claims, and quality-claim workflow after approval.
+- Verify launch sizes and measurements for the exact white blank and fulfillment location. Confirm the fabric and care instructions against the physical sample and garment label.
+- Verify actual vendors, international processing, tracking and applicable privacy choices, retention and deletion by data type, vendor copies and backups, and how support handles privacy requests. Update the draft to match production practices.
+- Configure and test live Stripe, the public HTTPS storefront, the webhook endpoint, and persistent storage before taking real payments.
+
+## Outstanding decisions
+
+- Supply a dedicated mobile hero if desired. The prototype uses a responsive crop of the supplied desktop image.
+- Approve product pricing, size variants and measurements, frame proportions, and placement. Confirm the physical print envelope, quality threshold, file format, and color requirements with the printer.
+- Approve shipping, tax, returns, privacy and retention, terms, and support contact before launch.
+- Test on physical phones and Safari before launch. HEIC conversion runs locally in the browser with [heic-to 1.6.7](https://github.com/hoppergee/heic-to/tree/v1.6.7), licensed under LGPL-3.0. The shop is browser-local and concurrent editing across tabs is outside this prototype.
+
+## Files
+
+- `index.html`, `src/style.css`, `src/app.js` — storefront, customization, bag, and simulated checkout.
+- `src/config.js`, `src/image.js`, `src/storage.js` — product settings, image geometry/export, and IndexedDB.
+- `assets/` — supplied logos, hero, blank mockups, and print references.
+- `server.mjs`, `package.json`, `.gitignore` — local development setup.
+- `test/image.test.mjs`, `test/journey.mjs` — crop geometry and browser journey tests.

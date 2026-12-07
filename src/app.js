@@ -1,0 +1,848 @@
+import { instagramUrl, legalOperatorName, policyGroups, policyUrl } from './policies.js';
+import { flashPresetVersion } from './flash-preset.js';
+import { money, product } from './config.js';
+import { artworkBlob, centered, cropFor, drawArtwork, frameFor, readPhoto } from './image.js';
+import { load, save } from './storage.js';
+
+const app = document.querySelector('#app');
+const blankShirt = '/assets/mockups/white-tee-blank-front.png';
+const bag = '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4.5 8h15l1 13h-17l1-13Z"/><path d="M8.5 10V6a3.5 3.5 0 0 1 7 0v4"/></svg>';
+const photosIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h11a2 2 0 0 1 2 2v10"/><rect x="3" y="7" width="15" height="13" rx="2"/><circle cx="8" cy="11.5" r="1"/><path d="m4 18 4-4 3 2 3-4 4 4"/></svg>';
+const backShirt = '/assets/mockups/white-tee-blank-back.png';
+const chevron = '<span class="mockup-chevron" aria-hidden="true"></span>';
+const arrow = '<span aria-hidden="true">→</span>';
+const emptyDesign = () => ({ id: crypto.randomUUID(), source: null, orientation: 'horizontal', crop: { ...centered }, size: '', step: 1 });
+const initial = () => ({ draft: emptyDesign(), edits: {}, cart: [], order: null });
+let state = initial();
+let notice = '';
+let busy = false;
+let generation = 0;
+let bitmap;
+let urls = [];
+let queue = Promise.resolve();
+let acknowledgment = null;
+const policyContentRequest = fetch('/policy-content.json')
+  .then(response => response.ok ? response.json() : null)
+  .catch(() => null);
+
+
+try {
+  state = (await load()) ?? state;
+} catch {
+  notice = 'Browser storage is unavailable. Reload with site storage enabled to keep designs.';
+}
+const policyContent = await policyContentRequest;
+const stripeActive = ['test', 'live'].includes(policyContent?.checkoutMode);
+const checkoutUnavailable = policyContent?.checkoutMode === 'unavailable';
+let stripeOrder = null;
+const paymentReference = () => route().searchParams.get('order');
+
+function localLineKey({ id, revision, size, orientation, quantity }) {
+  return JSON.stringify([id, revision, size, orientation, quantity]);
+}
+
+async function stripeCheckout() {
+  const items = await Promise.all(state.cart.map(async ({ size, orientation, quantity, artwork }) => {
+    const data = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(',')[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(artwork);
+    });
+    return { size, orientation, quantity, artwork: data };
+  }));
+  let attempt = sessionStorage.getItem('pawlaroid-checkout-attempt') ?? crypto.randomUUID();
+  for (let retry = 0; retry < 2; retry++) {
+    sessionStorage.setItem('pawlaroid-checkout-attempt', attempt);
+    const response = await fetch('/api/checkout/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items, attempt, accepted: true, version: acknowledgment.version }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    if (result.expired) {
+      attempt = crypto.randomUUID();
+      continue;
+    }
+    sessionStorage.setItem('pawlaroid-checkout-lines', JSON.stringify({
+      order: result.id, lines: state.cart.map(localLineKey),
+    }));
+    location.assign(result.url);
+    return;
+  }
+  throw new Error('Checkout expired. Please try again.');
+}
+
+async function checkStripeOrder() {
+  const id = paymentReference();
+  if (!id || !/^[a-f0-9]{64}$/.test(id)) return;
+  try {
+    const response = await fetch('/api/checkout/status?order=' + id);
+    if (!response.ok) throw new Error('Order status unavailable');
+    const { paid } = await response.json();
+    stripeOrder = { id, paid };
+    const pending = JSON.parse(sessionStorage.getItem('pawlaroid-checkout-lines') ?? 'null');
+    if (paid && pending?.order === id) {
+      const acceptedLines = new Set(pending.lines);
+      const cart = state.cart.filter(item => !acceptedLines.has(localLineKey(item)));
+      const edits = Object.fromEntries(Object.entries(state.edits).filter(([itemId]) => cart.some(item => item.id === itemId)));
+      await commit({ ...state, cart, edits });
+      sessionStorage.removeItem('pawlaroid-checkout-attempt');
+      sessionStorage.removeItem('pawlaroid-checkout-lines');
+    }
+  } catch {
+    if (stripeOrder?.id !== id) stripeOrder = { id, error: true };
+  }
+}
+
+function persist(snapshot = state) {
+  const copy = structuredClone(snapshot);
+  const operation = queue.then(() => save(copy));
+  queue = operation.catch(() => {});
+  return operation;
+}
+
+function storeDraft() {
+  persist().catch(() => message('The latest draft could not be stored. Keep this tab open.'));
+}
+
+const route = () => new URL(location.href);
+const editId = () => route().searchParams.get('edit');
+const design = () => state.edits[editId()] ?? state.draft;
+const createUrl = (step, id = editId()) => `/create?step=${step}${id ? '&edit=' + encodeURIComponent(id) : ''}`;
+
+function navigate(path, replace = false) {
+  history[replace ? 'replaceState' : 'pushState']({}, '', path);
+  render(true);
+}
+
+function action(label, name, classes = '', extra = '') {
+  return `<button type="button" class="${classes}" data-action="${name}" ${extra}>${label}</button>`;
+}
+
+function link(label, href, classes = '') {
+  return `<a class="${classes}" data-route href="${href}">${label}</a>`;
+}
+
+function header() {
+  const count = state.cart.reduce((sum, item) => sum + item.quantity, 0);
+  return `<header class="site-header">
+    ${link('<img src="/assets/logos/logo-black.svg" alt="Pawlaroid home" width="146" height="35">', '/', 'brand')}
+    ${action(`${bag}<span>Bag <span aria-hidden="true">·</span> <span class="bag-count">${count}</span></span>`, 'open-bag', 'bag-link', 'aria-haspopup="dialog" aria-controls="bag-drawer"')}
+  </header>`;
+}
+
+const [customerCare, legal] = policyGroups;
+const instagramIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"/></svg>';
+
+function footer() {
+  return `<footer class="site-footer">
+    <span>© ${legalOperatorName ?? 'Pawlaroid'}</span>
+    <nav class="footer-links" aria-label="Footer"><ul>
+      <li><a class="footer-instagram" href="${instagramUrl}" target="_blank" rel="noopener noreferrer" aria-label="Pawlaroid on Instagram (opens in a new tab)">${instagramIcon}</a></li>
+      <li>${link('Policies &amp; contact', policyUrl('customer-care'))}</li>
+      ${legal.sections.map(({ id, title }) => `<li>${link(title, policyUrl(id))}</li>`).join('')}
+    </ul></nav>
+  </footer>`;
+}
+
+function landing() {
+  const frames = Array.from({ length: 15 }, (_, index) =>
+    `<img class="hero-photo" src="/assets/landing/tee-${index + 49}.png" alt="" width="1256" height="915"
+      style="--frame-delay:${index}s" ${index === 0 ? 'fetchpriority="high"' : 'fetchpriority="low"'}>`).join('');
+  return `<main id="main" tabindex="-1">
+    <section class="hero">
+      <div class="hero-tees" role="img" aria-label="White Pawlaroid tee with examples of framed pet photos">${frames}</div>
+      <h1>Let’s make your new favorite tee</h1>
+      <div class="hero-actions">
+        ${link(`Start with a photo ${chevron}`, createUrl(state.draft.step, null), 'button hero-button')}
+      </div>
+    </section>
+  </main>`;
+}
+
+function progress(step, reachedStep) {
+  const labels = ['Upload', 'Frame photo', 'Review tee'];
+  return `<ol class="progress" aria-label="Customization progress">${labels.map((label, index) => {
+    const number = index + 1;
+    const current = number === step;
+    const reached = number <= reachedStep;
+    const content = `<span aria-hidden="true">0${number}</span>${label}`;
+    return `<li ${current ? 'aria-current="step"' : ''} class="${reached ? 'reached' : ''}">${reached && !current ? link(content, createUrl(number)) : content}</li>`;
+  }).join('')}</ol>`;
+}
+
+function uploadView() {
+  return `<section class="upload-panel">
+    <p class="eyebrow">STEP 01 / 03</p><h1>Choose a pet photo.</h1>
+    <p>Any photo works! We'll turn it into a Polaroid.</p>
+    <p class="fine photo-privacy">Your photo is processed and saved in this browser for your design. Pawlaroid uses submitted photos for order preparation, fulfillment, and support. ${link('Privacy Policy', policyUrl('privacy-policy'))}</p>
+    <div class="drop-zone" data-drop>
+      <div class="upload-icon">${photosIcon}</div>
+      <p class="drop-title">Drop your photo here</p>
+      <p class="muted upload-formats">JPEG, PNG or HEIC · up to ${product.upload.bytes / 1048576} MB</p>
+      <label class="button primary browse">Upload photos<input id="photo" type="file" accept="image/jpeg,image/png,image/heic,image/heif,.jpeg,.jpg,.png,.heic,.heif"></label>
+    </div>
+    ${design().source ? link('Back to your photo', createUrl(2), 'text-link') : ''}
+    <p id="upload-status" role="status" class="muted"></p>
+  </section>`;
+}
+
+function cropView(item) {
+  return `<div class="studio-grid">
+    <div class="photo-column"><div class="preview-stage crop-stage">
+      <p id="developing-photo" role="status">Developing your photo…</p>
+      <canvas hidden id="artwork" class="crop-preview" tabindex="0" role="img" aria-label="Framed pet photo. Drag or use arrow keys to reposition." aria-describedby="crop-help"></canvas>
+    </div>${link(photosIcon + ' Try different image', createUrl(1), 'text-link replace-photo')}</div>
+    <section class="studio-controls">
+      <p class="eyebrow">STEP 02 / 03</p><h1>Edit your pawlaroid photo</h1>
+      <fieldset><legend>Photo orientation</legend>
+        <div class="segments">${Object.entries({ horizontal: 'Horizontal (4:3)', vertical: 'Vertical (3:4)' }).map(([value, label]) =>
+          `<label><input type="radio" name="orientation" value="${value}" ${item.orientation === value ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div>
+      </fieldset>
+      <div class="zoom"><label for="zoom">Zoom</label><output id="zoom-value" for="zoom"></output>
+        <input id="zoom" type="range" min="1" max="${product.maxZoom}" step="0.01" value="${item.crop.zoom}">
+      </div>
+      <div class="crop-instructions">
+        <p id="crop-help" class="muted fine"><strong>Drag the photo to adjust the crop</strong></p>
+        ${action('Reset crop', 'reset', 'text-link')}
+      </div>
+      <p id="quality" class="quality fine" role="status" hidden></p>
+      <div class="actions">
+        ${action('Looks good ' + arrow, 'approve', 'button primary', 'id="approve" disabled')}
+      </div>
+    </section>
+  </div>`;
+}
+
+function tee(item, preview = false) {
+  const frame = frameFor(item.orientation);
+  const { x, y, width, height } = product.mockup;
+  const placement = `left:${x * 100}%;top:${y * 100}%;width:${width * frame.width / product.print.width * 100}%;height:${height * frame.height / product.print.height * 100}%`;
+  let artwork = '<canvas id="artwork" aria-hidden="true"></canvas>';
+  if (!preview) {
+    const url = URL.createObjectURL(item.artwork);
+    urls.push(url);
+    artwork = `<img src="${url}" alt="">`;
+  }
+  const frameEdges = `--photo-side:${frame.side / frame.width * 100}%;--photo-top:${frame.top / frame.height * 100}%;--photo-bottom:${(frame.top + frame.photoHeight) / frame.height * 100}%`;
+  return `<div class="tee"><img src="${blankShirt}" alt="White T-shirt with the framed pet photo on the chest">
+    <div class="tee-art" style="${placement}">${artwork}</div>
+    <div class="tee-frame-tone" style="${placement};${frameEdges}" aria-hidden="true"></div>
+  </div>`;
+}
+
+function teeBack() {
+  return `<div class="tee"><img src="${backShirt}" alt="Back of the white T-shirt"></div>`;
+}
+
+const sizeUnits = { in: 'Inches', cm: 'Centimeters' };
+let sizeUnit = 'in';
+
+function sizeGuideRows() {
+  return product.sizes.map(size => {
+    const { length, shoulder, chest, sleeve } = size[sizeUnit];
+    const cells = [length, shoulder, chest, sleeve].map(value =>
+      `<td>${sizeUnit === 'in' ? value.toFixed(2) : value}</td>`).join('');
+    return `<tr><th scope="row">${size.id}</th>${cells}</tr>`;
+  }).join('');
+}
+
+function sizeGuideChart() {
+  if (!product.sizes.length || !product.sizes.every(size => size.in && size.cm)) return '';
+  return `<div class="size-chart">
+    <fieldset class="size-units" aria-label="Measurement unit">
+      <div class="segments">${Object.entries(sizeUnits).map(([unit, label]) =>
+        `<label><input type="radio" name="size-unit" value="${unit}" ${unit === sizeUnit ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div>
+    </fieldset>
+    <table aria-label="Garment measurements in ${sizeUnits[sizeUnit].toLowerCase()}">
+      <thead><tr><th scope="col">Size</th><th scope="col">Length</th><th scope="col">Shoulder</th><th scope="col">Chest</th><th scope="col">Sleeve length</th></tr></thead>
+      <tbody>${sizeGuideRows()}</tbody>
+    </table>
+    <p class="fine">Actual measurements may vary by 1–3 cm (0.4–1.2 in).</p>
+  </div>`;
+}
+
+function reviewView(item, editing) {
+  return `<div class="studio-grid review-grid">
+    <div class="review-preview">
+      <div class="preview-stage tee-stage">
+        <div id="shirt-front" data-front>${tee(item, true)}</div>
+        <div id="shirt-back" data-back hidden>${teeBack()}</div>
+        ${action(chevron, 'flip-tee', 'mockup-toggle', 'aria-controls="shirt-front shirt-back" aria-label="Show back of T-shirt"')}
+      </div>
+      ${link('Edit photo', createUrl(2), 'text-link')}
+    </div>
+    <section class="studio-controls">
+      <p class="eyebrow">STEP 03 / 03</p><h1>Your Pawlaroid Tee</h1>
+      <div class="price-batch">
+        <p class="product-price">${money()}</p>
+        <div class="batch-progress">
+          <label for="batch-progress">${product.batch.joined.toLocaleString('en-US')} out of ${product.batch.total.toLocaleString('en-US')} join this batch round!</label>
+          <progress id="batch-progress" value="${product.batch.joined}" max="${product.batch.total}"></progress>
+        </div>
+      </div>
+      <fieldset><legend>Select size</legend><div class="sizes">
+        ${product.sizes.map(size => `<label><input type="radio" name="size" value="${size.id}" ${size.id === item.size ? 'checked' : ''}><span>${size.id}</span></label>`).join('')}
+      </div></fieldset>
+      <div class="actions">${action((editing ? 'update in cart' : 'Save to cart') + ' ' + arrow, 'save-item', 'button primary', 'id="save-item" disabled')}
+      </div>
+      <details class="size-guide"><summary>Size guide</summary>
+        ${sizeGuideChart()}
+        ${link('Fit and care instructions', policyUrl('size-care-guide'))}
+      </details>
+    </section>
+  </div>`;
+}
+
+function creation() {
+  const item = design();
+  const step = currentStep();
+  return `<main id="main" tabindex="-1" class="shell studio">
+    ${progress(step, item.source ? Math.max(step, item.step) : 1)}
+    ${step === 1 ? uploadView() : step === 2 ? cropView(item) : reviewView(item, !!state.edits[editId()])}
+  </main>`;
+}
+
+function currentStep() {
+  const item = design();
+  const requested = Number(route().searchParams.get('step')) || item.step;
+  return item.source && [1, 2, 3].includes(requested) ? requested : item.source ? item.step : 1;
+}
+
+const hasAcknowledgedPolicies = () => acknowledgment?.cart === state.cart;
+
+const subtotal = items => items.reduce((sum, item) => sum + product.price * item.quantity, 0);
+
+function bagDrawerContent() {
+  return `<div class="bag-drawer-layout">
+    <header class="bag-drawer-header">
+      <h2 id="bag-drawer-title">Your bag</h2>
+      ${action('×', 'close-dialog', 'bag-drawer-close', 'aria-label="Close bag"')}
+    </header>
+    <div class="bag-drawer-content">
+      ${state.cart.length ? `<ul>${state.cart.map(item => `<li>
+        ${tee(item)}
+        <div><strong>${product.name}</strong><p>${product.color} · Size ${item.size} · Qty ${item.quantity}</p></div>
+        <span>${money(product.price * item.quantity)}</span>
+      </li>`).join('')}</ul>` : '<p>Your bag is empty.</p>'}
+    </div>
+    <div class="bag-drawer-actions">
+      ${state.cart.length ? `<div class="total"><span>Subtotal</span><strong>${money(subtotal(state.cart))}</strong></div>` : ''}
+      ${link('Go to cart ' + arrow, '/cart', 'button primary')}
+    </div>
+  </div>`;
+}
+
+function cart() {
+  if (!state.cart.length) return `<main id="main" tabindex="-1" class="shell empty"><p class="eyebrow">YOUR BAG</p><h1>Your bag is empty.</h1><p>Turn a favorite pet photo into your first Pawlaroid tee.</p>${link('Create a shirt ' + arrow, createUrl(state.draft.step, null), 'button primary')}</main>`;
+  return `<main id="main" tabindex="-1" class="shell">
+    <h1 class="eyebrow bag-heading">YOUR BAG</h1>
+    <div class="cart-grid"><ul class="cart-lines">
+      ${state.cart.map(item => `<li class="cart-item" data-item="${item.id}">
+        ${tee(item)}
+        <div class="line-details"><h2>${product.name}</h2>
+          <p class="line-configuration">${product.color} · Size ${item.size} · ${item.orientation === 'horizontal' ? 'Horizontal' : 'Vertical'}</p>
+          <p>${money()}/ea</p>
+          <div class="line-actions">
+            <label>Qty <select data-qty aria-label="Quantity for ${item.orientation} shirt, size ${item.size}">
+            ${Array.from({ length: product.maxQuantity }, (_, index) => `<option ${index + 1 === item.quantity ? 'selected' : ''}>${index + 1}</option>`).join('')}
+            </select></label>
+            ${action('Edit', 'edit', 'text-link')}${action('Remove', 'remove', 'text-link')}
+            ${action('Preview', 'preview-item', 'text-link', `aria-haspopup="dialog" aria-controls="preview-${item.id}"`)}
+          </div>
+        </div>
+        <strong class="line-total">${money(item.quantity * product.price)}</strong>
+        <dialog class="cart-preview" id="preview-${item.id}" aria-label="Shirt preview">
+          ${action("×", "close-dialog", "preview-close", 'aria-label="Close preview"')}
+          <figure data-front><div class="cart-preview-stage">${tee(item)}</div><figcaption>Front</figcaption></figure>
+          <figure data-back hidden><div class="cart-preview-stage">${teeBack()}</div><figcaption>Back</figcaption></figure>
+          ${action(chevron, 'flip-tee', 'mockup-toggle', 'aria-label="Show back of T-shirt"')}
+        </dialog>
+      </li>`).join('')}
+    </ul>
+    <aside class="summary"><h2>Order summary</h2>
+      <div class="total"><span>Subtotal</span><strong>${money(subtotal(state.cart))}</strong></div>
+      <p class="fine muted">${checkoutUnavailable ? 'Online checkout is coming soon.' : 'Shipping and tax will be calculated at checkout.'}</p>
+      ${stripeActive ? '<p class="fine">Your framed photo is saved with your order so we can print your shirt.</p>' : ''}
+      ${policyContent?.checkoutMode === 'test' ? '<p class="fine">Stripe test mode. No real payment is collected.</p>' : ''}
+      <div class="checkout-policies">
+        <label class="policy-acknowledgment">
+          <input type="checkbox" id="policy-acknowledgment" ${hasAcknowledgedPolicies() ? 'checked' : ''} ${policyContent ? '' : 'disabled'}>
+          <span>I agree to the ${link('Terms &amp; Conditions', policyUrl('terms-and-conditions'))} and acknowledge the ${link('sales policy', policyUrl('returns-refunds'))}.</span>
+        </label>
+        ${policyContent ? '' : '<p>Policies could not be loaded. Reload this page to continue.</p>'}
+      </div>
+      ${action('<svg class="add-shirt-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor"><circle cx="10" cy="10" r="9"/><path d="M6 10h8m-4-4v8" stroke-width="1.5" stroke-linecap="round"/></svg> Make another shirt', 'new', 'button add-shirt')}
+      ${action('Checkout ' + arrow, 'checkout', 'button primary', `id="cart-checkout" ${!checkoutUnavailable && hasAcknowledgedPolicies() ? '' : 'disabled'}`)}
+    </aside></div>
+  </main>`;
+}
+
+function checkout() {
+  return `<main id="main" tabindex="-1" class="shell narrow">
+    <p class="eyebrow">PROTOTYPE · SIMULATED CHECKOUT</p><h1>Simulated checkout</h1>
+    <p>This demo creates a local order reference. No payment, contact, or shipping information is collected.</p>
+    <div class="actions">${action('Place simulated order ' + arrow, 'confirm', 'button primary')}${link('Cancel and return to cart', '/cart', 'text-link')}</div>
+  </main>`;
+}
+
+function success() {
+  if (stripeActive && paymentReference()) {
+    const order = stripeOrder?.id === paymentReference() ? stripeOrder : null;
+    return `<main id="main" tabindex="-1" class="shell narrow">
+      <h1>${order?.paid ? 'Payment received' : order?.error ? 'Order status unavailable' : 'Confirming your payment'}</h1>
+      <p>${order?.paid ? 'Your Pawlaroid order reference is <strong>' + order.id.match(/.{1,16}/g).join('<wbr>') + '</strong>.'
+        : 'If you completed checkout, check the status again before attempting another payment.'}</p>
+      ${order?.paid ? link('Back to Pawlaroid', '/', 'button primary') : action('Check payment status', 'payment-status', 'button primary')}
+    </main>`;
+  }
+  const order = state.order;
+  if (!order) return `<main id="main" tabindex="-1" class="shell narrow"><h1>No simulated order yet.</h1>${link('Back to cart', '/cart', 'button primary')}</main>`;
+  return `<main id="main" tabindex="-1" class="shell narrow">
+    <p class="eyebrow">PROTOTYPE · ORDER COMPLETE</p><h1>Simulated order placed.</h1>
+    <p>Order reference <strong>${order.id}</strong>. This demo order stays in this browser.</p>
+    <ul class="checkout-lines">${order.items.map(item => `<li><span>${product.name} · ${item.size} · ${item.orientation} × ${item.quantity}</span><strong>${money(item.unitPrice * item.quantity)}</strong></li>`).join('')}</ul>
+    ${link('Back to Pawlaroid', '/', 'button primary')}
+  </main>`;
+}
+
+function policies() {
+  const requestedId = route().hash.slice(1);
+  const activeId = policyGroups.some(group => group.sections.some(section => section.id === requestedId))
+    ? requestedId : 'customer-care';
+  const section = policyContent?.sections[activeId];
+  const group = customerCare.sections.some(({ id }) => id === activeId) ? customerCare : legal;
+  return `<main id="main" tabindex="-1" class="shell policy-page">
+    <h1>${group === legal ? 'Legal' : 'Policies &amp; contact'}</h1>
+    <nav class="policy-navigation" aria-label="${group.title}"><ul>
+      ${group.sections.map(({ id, title }) =>
+        `<li><a data-route href="${policyUrl(id)}" ${id === activeId ? 'aria-current="page"' : ''}>${title}</a></li>`).join('')}
+    </ul></nav>
+    ${section ? `<section id="${activeId}" class="policy-section" tabindex="-1">
+      ${section.html}${section.afterChart === null ? '' : sizeGuideChart() + section.afterChart}
+    </section>` : '<p>The policies could not be loaded. Reload the page to try again.</p>'}
+  </main>`;
+}
+
+const screens = { '/': landing, '/create': creation, '/cart': cart, '/checkout': checkout, '/shop/stripe': checkout, '/order/success': success, '/policies': policies };
+
+function render(focus = false) {
+  shirtZoom = null;
+  drag = null;
+  const version = ++generation;
+  bitmap?.close();
+  bitmap = null;
+  urls.forEach(url => URL.revokeObjectURL(url));
+  urls = [];
+  let pathname = route().pathname;
+  if (['/checkout', '/shop/stripe'].includes(pathname) && (checkoutUnavailable || stripeActive || !state.cart.length || !hasAcknowledgedPolicies())) {
+    history.replaceState({}, '', '/cart');
+    pathname = '/cart';
+  }
+  if (pathname === '/create' && editId() && !state.edits[editId()]) {
+    history.replaceState({}, '', createUrl(state.draft.step, null));
+  }
+  app.classList.toggle('landing-page', pathname === '/');
+  app.innerHTML = header() + (screens[pathname] ?? landing)() + footer() +
+    '<dialog id="bag-drawer" class="bag-drawer" aria-labelledby="bag-drawer-title"></dialog>' +
+    '<div class="notification" id="notice" role="alert" hidden></div>';
+  message(notice);
+  if (pathname === '/' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const slideshow = app.querySelector('.hero-tees');
+    Promise.all(Array.from(slideshow.querySelectorAll('img'), image => image.decode())).then(() => {
+      if (!slideshow.isConnected) return;
+      slideshow.classList.add('is-playing');
+    }).catch(() => {
+      // Keep the first image visible if the slideshow cannot be loaded.
+    });
+  }
+  const section = pathname === '/policies' ? document.getElementById(route().hash.slice(1)) : null;
+  if (section?.classList.contains('policy-section')) {
+    section.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  } else if (focus) {
+    document.querySelector('#main').focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+  if (pathname === '/create' && currentStep() > 1) {
+    prepareArtwork(version, design());
+  }
+}
+
+function message(text) {
+  notice = text;
+  const element = document.querySelector('#notice');
+  element.textContent = text;
+  element.hidden = !text;
+}
+
+async function prepareArtwork(version, item) {
+  try {
+    const decoded = await createImageBitmap(item.source.blob, { imageOrientation: 'from-image' });
+    if (version !== generation) {
+      decoded.close();
+      return;
+    }
+    bitmap = decoded;
+    refreshArtwork();
+    document.querySelector('#artwork').hidden = false;
+    document.querySelector('#developing-photo')?.remove();
+    document.querySelector('#approve')?.removeAttribute('disabled');
+    updateSaveButton();
+  } catch {
+    if (version === generation) {
+      bitmap?.close();
+      bitmap = null;
+      document.querySelector('#developing-photo')?.remove();
+      message('The preview could not be loaded. Choose the photo again.');
+    }
+  }
+}
+
+function refreshArtwork(sampleScale = 1) {
+  const canvas = document.querySelector('#artwork');
+  if (!bitmap || !canvas) return;
+  const item = design();
+  const slider = document.querySelector('#zoom');
+  drawArtwork(canvas, bitmap, item, slider ? 150 : product.print.dpi, sampleScale);
+  if (!slider) return;
+  slider.value = item.crop.zoom;
+  document.querySelector('#zoom-value').value = `${Number(item.crop.zoom.toFixed(2))}×`;
+  const crop = cropFor(item.source, item.orientation, item.crop);
+  const frame = frameFor(item.orientation);
+  const dpi = Math.floor(Math.min(item.source.width * crop.width / frame.photoWidth, item.source.height * crop.height / frame.photoHeight));
+  const quality = document.querySelector('#quality');
+  const warning = dpi < product.print.dpi;
+  if (quality.hidden === warning) {
+    quality.hidden = !warning;
+    quality.textContent = warning ? `This crop may print soft. Try zooming out or uploading a larger photo (prototype target: ${product.print.dpi} DPI).` : '';
+  }
+}
+
+function setCrop(transform, sampleScale = 1) {
+  const item = design();
+  const { x, y, zoom } = cropFor(item.source, item.orientation, transform);
+  item.crop = { x, y, zoom };
+  refreshArtwork(sampleScale);
+}
+
+async function upload(file) {
+  if (!file || busy) return;
+  const version = generation;
+  const status = document.querySelector('#upload-status');
+  status.textContent = 'Opening your photo…';
+  message('');
+  busy = true;
+  try {
+    const source = await readPhoto(file);
+    if (version !== generation) return;
+    const item = design();
+    Object.assign(item, { source, flashPreset: flashPresetVersion, orientation: source.width >= source.height ? 'horizontal' : 'vertical', crop: { ...centered }, step: 2 });
+    storeDraft();
+    navigate(createUrl(2));
+  } catch (error) {
+    if (version === generation) {
+      status.textContent = '';
+      message(error.message);
+    }
+  } finally {
+    busy = false;
+    const input = document.querySelector('#photo');
+    if (input) input.value = '';
+  }
+}
+
+function updateSaveButton() {
+  const button = document.querySelector('#save-item');
+  if (button) button.disabled = !bitmap || !product.sizes.some(size => size.id === design().size);
+}
+
+async function commit(next) {
+  await persist(next);
+  state = next;
+}
+
+async function handleAction(name, id) {
+  switch (name) {
+    case 'reset':
+      setCrop(centered);
+      storeDraft();
+      break;
+    case 'approve':
+      design().step = 3;
+      storeDraft();
+      navigate(createUrl(3));
+      break;
+    case 'new':
+      await commit({ ...state, draft: emptyDesign() });
+      navigate(createUrl(1, null));
+      break;
+    case 'edit': {
+      const item = state.cart.find(entry => entry.id === id);
+      if (!item) break;
+      const { artwork, quantity, ...editable } = item;
+      const edit = state.edits[id] ?? structuredClone({ ...editable, step: 3 });
+      await commit({ ...state, edits: { ...state.edits, [id]: edit } });
+      navigate(createUrl(edit.step, id));
+      break;
+    }
+    case 'save-item': {
+      const item = design();
+      const editing = state.cart.find(entry => entry.id === editId());
+      const artwork = await artworkBlob(item);
+      const line = { ...item, artwork, revision: crypto.randomUUID(), frameVersion: product.frame.version, quantity: editing?.quantity ?? 1 };
+      const cart = editing ? state.cart.map(entry => entry.id === editing.id ? line : entry) : [...state.cart, line];
+      const edits = { ...state.edits };
+      if (editing) delete edits[editing.id];
+      await commit({ ...state, cart, edits, draft: editing ? state.draft : emptyDesign() });
+      navigate('/cart');
+      break;
+    }
+    case 'remove': {
+      const edits = { ...state.edits };
+      delete edits[id];
+      await commit({ ...state, cart: state.cart.filter(item => item.id !== id), edits });
+      render(true);
+      break;
+    }
+    case 'checkout':
+      if (!checkoutUnavailable && hasAcknowledgedPolicies()) {
+        if (stripeActive) {
+          try {
+            await stripeCheckout();
+          } catch (error) {
+            message(error.message || 'Checkout is temporarily unavailable. Try again.');
+          }
+        } else navigate('/shop/stripe');
+      }
+      break;
+    case 'payment-status':
+      await checkStripeOrder();
+      render(true);
+      break;
+    case 'confirm': {
+      if (!state.cart.length || !hasAcknowledgedPolicies()) break;
+      const order = {
+        id: 'DEMO-' + crypto.randomUUID().slice(0, 8).toUpperCase(),
+        items: state.cart.map(item => ({ ...item, unitPrice: product.price })),
+        policyAcknowledgment: { version: acknowledgment.version, acceptedAt: acknowledgment.acceptedAt },
+      };
+      await commit({ ...state, cart: [], edits: {}, order });
+      navigate('/order/success', true);
+      break;
+    }
+  }
+}
+
+function previewBackdropAt(event) {
+  const dialog = event.target;
+  if (!dialog.matches('.cart-preview[open], .bag-drawer[open]')) return null;
+  const bounds = dialog.getBoundingClientRect();
+  const outside = event.clientX < bounds.left || event.clientX >= bounds.right
+    || event.clientY < bounds.top || event.clientY >= bounds.bottom;
+  return outside ? dialog : null;
+}
+
+let pressedPreviewBackdrop = null;
+
+app.addEventListener('pointerdown', event => {
+  pressedPreviewBackdrop = previewBackdropAt(event);
+});
+
+app.addEventListener('click', async event => {
+  const backdrop = previewBackdropAt(event);
+  const dismissPreview = backdrop && backdrop === pressedPreviewBackdrop;
+  pressedPreviewBackdrop = null;
+  if (dismissPreview) {
+    backdrop.close();
+    return;
+  }
+  const anchor = event.target.closest('[data-route], a[href^="/policies#"]');
+  if (anchor && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+    event.preventDefault();
+    if (!busy) navigate(anchor.getAttribute('href'));
+    return;
+  }
+  const button = event.target.closest('[data-action]');
+  if (!button || busy) return;
+  if (button.dataset.action === 'open-bag') {
+    const drawer = app.querySelector('#bag-drawer');
+    if (!drawer.firstElementChild) drawer.innerHTML = bagDrawerContent();
+    drawer.showModal();
+    return;
+  }
+  if (button.dataset.action === 'flip-tee') {
+    const front = button.parentElement.querySelector('[data-front]');
+    const back = button.parentElement.querySelector('[data-back]');
+    front.hidden = !front.hidden;
+    back.hidden = !front.hidden;
+    button.setAttribute('aria-label', front.hidden ? 'Show front of T-shirt' : 'Show back of T-shirt');
+    button.classList.toggle('on-back', front.hidden);
+    const reviewToggle = button.hasAttribute('aria-controls');
+    if (reviewToggle && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const incoming = front.hidden ? back : front;
+      incoming.animate(
+        [{ transform: `translateX(${front.hidden ? '100%' : '-100%'})` }, { transform: 'translateX(0)' }],
+        { duration: 280, easing: 'ease-out' },
+      );
+    }
+    return;
+  }
+  if (button.dataset.action === 'preview-item') {
+    const preview = document.getElementById(button.getAttribute('aria-controls'));
+    preview.showModal();
+    return;
+  }
+  if (button.dataset.action === 'close-dialog') {
+    button.closest('dialog').close();
+    return;
+  }
+  busy = true;
+  button.disabled = true;
+  message('');
+  try {
+    await handleAction(button.dataset.action, button.closest('[data-item]')?.dataset.item);
+  } catch {
+    message('This change could not be saved. Check available browser storage and try again.');
+  } finally {
+    button.disabled = false;
+    busy = false;
+  }
+});
+
+app.addEventListener('change', async ({ target }) => {
+  if (busy) return;
+  if (target.id === 'photo') await upload(target.files[0]);
+  if (target.id === 'policy-acknowledgment' && policyContent) {
+    acknowledgment = target.checked
+      ? { cart: state.cart, version: policyContent.version, acceptedAt: new Date().toISOString() }
+      : null;
+    app.querySelector('#cart-checkout').disabled = checkoutUnavailable || !hasAcknowledgedPolicies();
+  }
+  if (target.name === 'orientation') {
+    const item = design();
+    item.orientation = target.value;
+    setCrop(item.crop);
+    storeDraft();
+  }
+  if (target.name === 'size-unit') {
+    sizeUnit = target.value;
+    app.querySelector('.size-chart table').setAttribute('aria-label', `Garment measurements in ${sizeUnits[sizeUnit].toLowerCase()}`);
+    const rows = app.querySelector('.size-chart tbody');
+    rows.innerHTML = sizeGuideRows();
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      rows.getAnimations().forEach(animation => animation.cancel());
+      rows.animate([{ opacity: 0.45 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
+    }
+  }
+  if (target.name === 'size') {
+    design().size = target.value;
+    updateSaveButton();
+    storeDraft();
+  }
+  if (target.matches('[data-qty]') && !busy) {
+    const id = target.closest('[data-item]').dataset.item;
+    busy = true;
+    try {
+      const quantity = Math.max(1, Math.min(product.maxQuantity, Number(target.value) || 1));
+      await commit({ ...state, cart: state.cart.map(item => item.id === id ? { ...item, quantity } : item) });
+    } catch {
+      notice = 'Quantity could not be saved. Try again.';
+    } finally {
+      busy = false;
+      render();
+      document.querySelector(`[data-item="${id}"] [data-qty]`)?.focus();
+    }
+  }
+});
+
+app.addEventListener('input', ({ target }) => {
+  if (!busy && target.id === 'zoom') setCrop({ ...design().crop, zoom: Number(target.value) }, 0.55);
+});
+app.addEventListener('change', ({ target }) => {
+  if (target.id === 'zoom') {
+    refreshArtwork();
+    storeDraft();
+  }
+});
+
+let shirtZoom = null;
+
+function positionShirtZoom(event) {
+  const { shirt, bounds } = shirtZoom;
+  const x = Math.max(0, Math.min(100, (event.clientX - bounds.left) / bounds.width * 100));
+  const y = Math.max(0, Math.min(100, (event.clientY - bounds.top) / bounds.height * 100));
+  shirt.style.transformOrigin = `${x}% ${y}%`;
+}
+
+app.addEventListener('pointerdown', event => {
+  const shirt = event.target.closest('.tee-stage .tee, .cart-preview-stage .tee');
+  if (!shirt || event.button !== 0 || shirtZoom) return;
+  event.preventDefault();
+  shirtZoom = { shirt, bounds: shirt.getBoundingClientRect(), pointerId: event.pointerId };
+  positionShirtZoom(event);
+  shirt.classList.add('is-zoomed');
+  shirt.setPointerCapture(event.pointerId);
+});
+
+app.addEventListener('pointermove', event => {
+  if (shirtZoom?.pointerId === event.pointerId) positionShirtZoom(event);
+});
+
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  app.addEventListener(type, event => {
+    if (shirtZoom?.pointerId !== event.pointerId) return;
+    shirtZoom.shirt.classList.remove('is-zoomed');
+    shirtZoom = null;
+  });
+}
+
+let drag = null;
+app.addEventListener('pointerdown', event => {
+  if (!event.target.matches('.crop-preview') || !bitmap || event.button !== 0) return;
+  const item = design();
+  const crop = cropFor(item.source, item.orientation, item.crop);
+  const frame = frameFor(item.orientation);
+  const bounds = event.target.getBoundingClientRect();
+  drag = { id: event.pointerId, x: event.clientX, y: event.clientY, crop, scaleX: crop.width / (bounds.width * frame.photoWidth / frame.width), scaleY: crop.height / (bounds.height * frame.photoHeight / frame.height) };
+  event.target.setPointerCapture(event.pointerId);
+});
+app.addEventListener('pointermove', event => {
+  if (event.pointerId !== drag?.id || !event.target.matches('.crop-preview')) return;
+  setCrop({ ...drag.crop, x: drag.crop.x - (event.clientX - drag.x) * drag.scaleX, y: drag.crop.y - (event.clientY - drag.y) * drag.scaleY }, 0.55);
+});
+app.addEventListener('lostpointercapture', event => {
+  if (event.pointerId !== drag?.id) return;
+  drag = null;
+  refreshArtwork();
+  storeDraft();
+});
+app.addEventListener('keydown', event => {
+  if (!event.target.matches('.crop-preview') || !bitmap) return;
+  const offset = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+  if (!offset) return;
+  event.preventDefault();
+  const crop = design().crop;
+  setCrop({ ...crop, x: crop.x + offset[0] * 0.025, y: crop.y + offset[1] * 0.025 });
+  storeDraft();
+});
+
+for (const type of ['dragover', 'dragleave', 'drop']) {
+  app.addEventListener(type, event => {
+    const zone = event.target.closest('[data-drop]');
+    if (!zone) return;
+    event.preventDefault();
+    zone.classList.toggle('dragging', type === 'dragover');
+    if (type === 'drop') upload(event.dataTransfer.files[0]);
+  });
+}
+
+window.addEventListener('popstate', () => render(true));
+render();
+if (stripeActive && route().pathname === '/order/success' && paymentReference()) {
+  checkStripeOrder().then(() => {
+    if (route().pathname === '/order/success') render();
+  });
+}

@@ -1,0 +1,43 @@
+import { loadPolicyContent } from './legal/render.mjs';
+import { createServer } from 'node:http';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { checkoutMode, checkoutRequest } from './stripe-checkout.mjs';
+
+const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', svg: 'image/svg+xml' };
+const routes = new Set(['/', '/create', '/cart', '/checkout', '/shop/stripe', '/order/success', '/policies']);
+const policies = await loadPolicyContent();
+const policyContent = JSON.stringify({ ...policies, checkoutMode });
+const heicDecoder = new URL(import.meta.resolve('heic-to/csp'));
+const port = Number(process.env.PORT || 4173);
+
+createServer(async (request, response) => {
+  const url = new URL(request.url, 'http://localhost');
+  const { pathname } = url;
+  if (pathname.startsWith('/api/checkout/')) {
+    await checkoutRequest(request, response, url, policies.version);
+    return;
+  }
+  if (pathname === '/policy-content.json') {
+    response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(policyContent);
+    return;
+  }
+  if (pathname === '/src/vendor/heic-to.js') {
+    response.writeHead(200, { 'Content-Type': types.js });
+    createReadStream(heicDecoder).pipe(response);
+    return;
+  }
+  const path = routes.has(pathname) ? '/index.html' : pathname;
+  const extension = path.split('.').pop();
+  if (!(path === '/index.html' || /^\/(src|assets)\/[\w/.-]+$/.test(path)) || !Object.hasOwn(types, extension)) {
+    response.writeHead(404).end();
+    return;
+  }
+  const file = new URL('.' + path, import.meta.url);
+  if (!(await stat(file).catch(() => null))?.isFile()) {
+    response.writeHead(404).end();
+    return;
+  }
+  response.writeHead(200, { 'Content-Type': types[extension] });
+  createReadStream(file).pipe(response);
+}).listen(port, process.env.PAWLAROID_BIND_HOST || '127.0.0.1', () => console.log(`Pawlaroid • port ${port}`));

@@ -1,0 +1,9 @@
+Flash study*.html
+assets/photography/
+assets/references/
+test/
+test-output/
+orders/
+.env
+.env.*
+dist/

@@ -1,0 +1,8 @@
+.DS_Store
+node_modules/
+test-output/
+.env
+.env.*
+orders/
+dist/
+.vercel/
