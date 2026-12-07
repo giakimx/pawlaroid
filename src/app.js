@@ -170,9 +170,9 @@ const instagramIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="non
 function footer() {
   return `<footer class="site-footer">
     <span>© ${legalOperatorName ?? 'Pawlaroid'}</span>
+    ${designDemo ? '' : `<a class="footer-instagram" href="${instagramUrl}" target="_blank" rel="noopener noreferrer" aria-label="Pawlaroid on Instagram (opens in a new tab)">${instagramIcon}</a>`}
     <nav class="footer-links" aria-label="Footer"><ul>
-      ${designDemo ? `<li>${link('Photo privacy', policyUrl('privacy-policy'))}</li>` : `<li><a class="footer-instagram" href="${instagramUrl}" target="_blank" rel="noopener noreferrer" aria-label="Pawlaroid on Instagram (opens in a new tab)">${instagramIcon}</a></li>
-      <li>${link('Policies &amp; contact', policyUrl('customer-care'))}</li>
+      ${designDemo ? `<li>${link('Photo privacy', policyUrl('privacy-policy'))}</li>` : `<li>${link('Policies &amp; contact', policyUrl('customer-care'))}</li>
       ${legal.sections.map(({ id, title }) => `<li>${link(title, policyUrl(id))}</li>`).join('')}`}
     </ul></nav>
   </footer>`;
