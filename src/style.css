@@ -78,9 +78,9 @@ a { color: inherit; }
   position: absolute;
   top: 8%;
   left: 50%;
-  height: 100%;
+  height: 92%;
   max-width: 92%;
-  aspect-ratio: 1256 / 915;
+  aspect-ratio: 1256 / 1054;
   transform: translateX(-50%);
   z-index: -1;
 }
@@ -324,7 +324,7 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
 @media (max-width: 720px) {
   .site-header { min-height: 66px; padding-block: 10px; }
   .brand img { width: 126px; }
-  .hero-tees { top: 12%; height: min(100%, 116vw); min-width: 100%; max-width: none; }
+  .hero-tees { top: 12%; height: min(88%, 116vw); min-width: 100%; max-width: none; }
   .hero h1 { font-size: clamp(25.2px, 4.9vw, 37.1px); }
   .hero h1.hero-storefront-title { font-size: clamp(37.8px, 7.35vw, 55.65px); }
   .hero { --hero-price-size: 19.5px; }

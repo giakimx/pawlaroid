@@ -180,7 +180,7 @@ function footer() {
 
 function landing() {
   const frames = Array.from({ length: 15 }, (_, index) =>
-    `<img class="hero-photo" src="/assets/landing/tee-${index + 49}.png" alt="" width="1256" height="915"
+    `<img class="hero-photo" src="/assets/landing/tee-${index + 64}.png" alt="" width="1256" height="1054"
       style="--frame-delay:${index}s" ${index === 0 ? 'fetchpriority="high"' : 'fetchpriority="low"'}>`).join('');
   return `<main id="main" tabindex="-1">
     <section class="hero">
