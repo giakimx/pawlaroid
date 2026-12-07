@@ -16,7 +16,7 @@ const policyContent = storefront ? { ...await loadPolicyContent(), checkoutMode:
 await Promise.all([
   writeFile(destination('index.html'), sitePage),
   cp(source('src/'), destination('src/'), { recursive: true }),
-  ...['landing', 'logos', 'mockups', 'payment'].map(name =>
+  ...['landing', 'logos', 'mockups', 'payment', 'fonts'].map(name =>
     cp(source('assets/' + name), destination('assets/' + name), { recursive: true })),
   copyFile(new URL(import.meta.resolve('heic-to/csp')), destination('src/vendor/heic-to.js')),
   ...(policyContent ? [writeFile(destination('policy-content.json'), JSON.stringify(policyContent))] : []),

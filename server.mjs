@@ -4,7 +4,7 @@ import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { checkoutMode, checkoutRequest, storesOrderFiles } from './stripe-checkout.mjs';
 
-const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', svg: 'image/svg+xml' };
+const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', svg: 'image/svg+xml', ttf: 'font/ttf' };
 const routes = new Set(['/', '/create', '/cart', '/checkout', '/shop/stripe', '/order/success', '/policies']);
 const policies = await loadPolicyContent();
 const policyContent = JSON.stringify({ ...policies, checkoutMode, storesOrderFiles });
