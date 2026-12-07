@@ -343,7 +343,7 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
 @media (max-width: 720px) {
   .site-header { min-height: 66px; padding-block: 10px; }
   .brand img { width: 126px; }
-  .hero-tees { --hero-tee-width: 160vw; --hero-tee-scale: calc(.8 * 1.3); }
+  .hero-tees { --hero-tee-width: 160vw; --hero-tee-scale: calc(.8 * 1.56); }
   .hero h1 { font-size: clamp(25.2px, 4.9vw, 37.1px); }
   .hero h1.hero-storefront-title { font-size: clamp(37.8px, 7.35vw, 55.65px); }
   .hero { --hero-price-size: 19.5px; }
