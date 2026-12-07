@@ -1,6 +1,6 @@
 @font-face {
-  font-family: 'Chakra Petch';
-  src: url('/assets/fonts/chakra-petch/ChakraPetch-Medium.ttf') format('truetype');
+  font-family: 'Cooper Md BT';
+  src: local('Cooper Md BT Medium'), local('CooperBT-Medium');
   font-style: normal;
   font-weight: 500;
   font-display: swap;
@@ -121,7 +121,7 @@ h2 { font-size: clamp(29px, 4.2vw, 52px); line-height: 1.06; }
   color: var(--brand-blue);
 }
 .hero-actions { grid-row: 4; width: 100%; text-align: center; }
-.hero h1.hero-storefront-title { font-family: 'Chakra Petch', 'Helvetica Neue', Arial, sans-serif; font-weight: 500; }
+.hero h1.hero-storefront-title { font-family: 'Cooper Md BT', Georgia, serif; font-weight: 500; }
 .hero-price { margin: 20px 0 0; font-size: clamp(13px, 1.25vw, 17px); }
 .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .19em; line-height: 1.5; margin: 0 0 16px; }
 .button { display: inline-flex; align-items: center; justify-content: space-between; gap: 24px; padding: 14px 19px; min-height: 52px; border: 1px solid transparent; font-weight: 600; text-decoration: none; font-size: 14px; }
