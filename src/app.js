@@ -184,10 +184,12 @@ function landing() {
       style="--frame-delay:${index}s" ${index === 0 ? 'fetchpriority="high"' : 'fetchpriority="low"'}>`).join('');
   return `<main id="main" tabindex="-1">
     <section class="hero">
-      <div class="hero-tees" role="img" aria-label="White Pawlaroid tee with examples of framed pet photos">${frames}</div>
       <div class="hero-copy">
         ${designDemo ? '<h1>Try a pet photo on a tee</h1>' : `<h1 class="hero-storefront-title">Your new favorite<br>designer tee</h1>
         <p class="hero-price">Timeless polaroid-style for ${money().replace(/\.00$/, '')}</p>`}
+      </div>
+      <div class="hero-artwork">
+        <div class="hero-tees" role="img" aria-label="White Pawlaroid tee with examples of framed pet photos">${frames}</div>
       </div>
       <div class="hero-actions">
         ${link(`Start with a photo ${chevron}`, createUrl(1, null), 'button hero-button', 'data-restart')}
