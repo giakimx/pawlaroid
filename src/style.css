@@ -71,7 +71,7 @@ a { color: inherit; }
   justify-items: center;
   align-items: center;
   padding-inline: 16px;
-  overflow: hidden;
+  clip-path: inset(0 0 -100dvh);
   background: var(--paper);
 }
 .hero-artwork {
@@ -409,9 +409,14 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
 .cart-preview { width: min(740px, 90vw, max(260px, 100svh - 100px)); border: 0; padding: 28px; color: var(--brand-blue); background: white; }
 .cart-preview::backdrop { background: rgb(0 0 0 / 40%); }
 .preview-close { position: absolute; z-index: 1; right: 3px; top: 3px; width: 44px; height: 44px; border: 0; background: transparent; font-size: 24px; }
-#app.landing-page { min-height: 100dvh; }
+#app.landing-page { min-height: 100dvh; overflow: clip; }
 .landing-page > main { display: flex; }
-.landing-page .site-footer { padding-block: clamp(8px, 2dvh, 24px); }
+.landing-page .site-footer {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  padding-block: clamp(8px, 2dvh, 24px);
+}
 @media (max-height: 500px) {
   .landing-page .site-header { min-height: 48px; padding-block: 2px; }
   .landing-page .site-footer { gap: 0 16px; padding-block: 4px; }
