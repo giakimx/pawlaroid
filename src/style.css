@@ -51,7 +51,7 @@ a { color: inherit; }
 .brand { display: inline-flex; align-items: center; min-height: 44px; }
 .brand img { width: 146px; height: auto; }
 .bag-link { display: inline-flex; align-items: center; gap: 9px; font-size: 14px; min-height: 44px; background: transparent; border: 0; padding: 0; }
-.site-footer { flex-wrap: wrap; color: var(--brand-blue); font-size: 13px; gap: 12px 24px; padding-block: 24px; }
+.site-footer { flex-wrap: wrap; background: transparent; color: var(--brand-blue); font-size: 13px; gap: 12px 24px; padding-block: 24px; }
 .footer-links ul { display: flex; align-items: center; flex-wrap: wrap; gap: 0 14px; list-style: none; margin: 0; padding: 0; }
 .footer-links a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
 .footer-links .footer-instagram { justify-content: center; min-width: 44px; }
@@ -415,7 +415,6 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
 .landing-page .site-footer {
   position: relative;
   z-index: 1;
-  background: transparent;
   padding-block: clamp(8px, 2dvh, 24px);
 }
 @media (max-height: 500px) {
