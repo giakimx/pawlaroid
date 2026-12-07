@@ -21,7 +21,8 @@ let bitmap;
 let urls = [];
 let queue = Promise.resolve();
 let acknowledgment = null;
-const policyContentRequest = fetch('/policy-content.json')
+const designDemo = document.querySelector('meta[name="pawlaroid-mode"]')?.content === 'design-demo';
+const policyContentRequest = designDemo ? Promise.resolve(null) : fetch('/policy-content.json')
   .then(response => response.ok ? response.json() : null)
   .catch(() => null);
 
@@ -129,7 +130,7 @@ function header() {
   const count = state.cart.reduce((sum, item) => sum + item.quantity, 0);
   return `<header class="site-header">
     ${link('<img src="/assets/logos/logo-black.svg" alt="Pawlaroid home" width="146" height="35">', '/', 'brand')}
-    ${action(`${bag}<span>Bag <span aria-hidden="true">·</span> <span class="bag-count">${count}</span></span>`, 'open-bag', 'bag-link', 'aria-haspopup="dialog" aria-controls="bag-drawer"')}
+    ${designDemo ? '' : action(`${bag}<span>Bag <span aria-hidden="true">·</span> <span class="bag-count">${count}</span></span>`, 'open-bag', 'bag-link', 'aria-haspopup="dialog" aria-controls="bag-drawer"')}
   </header>`;
 }
 
@@ -140,9 +141,9 @@ function footer() {
   return `<footer class="site-footer">
     <span>© ${legalOperatorName ?? 'Pawlaroid'}</span>
     <nav class="footer-links" aria-label="Footer"><ul>
-      <li><a class="footer-instagram" href="${instagramUrl}" target="_blank" rel="noopener noreferrer" aria-label="Pawlaroid on Instagram (opens in a new tab)">${instagramIcon}</a></li>
+      ${designDemo ? `<li>${link('Photo privacy', policyUrl('privacy-policy'))}</li>` : `<li><a class="footer-instagram" href="${instagramUrl}" target="_blank" rel="noopener noreferrer" aria-label="Pawlaroid on Instagram (opens in a new tab)">${instagramIcon}</a></li>
       <li>${link('Policies &amp; contact', policyUrl('customer-care'))}</li>
-      ${legal.sections.map(({ id, title }) => `<li>${link(title, policyUrl(id))}</li>`).join('')}
+      ${legal.sections.map(({ id, title }) => `<li>${link(title, policyUrl(id))}</li>`).join('')}`}
     </ul></nav>
   </footer>`;
 }
@@ -154,7 +155,7 @@ function landing() {
   return `<main id="main" tabindex="-1">
     <section class="hero">
       <div class="hero-tees" role="img" aria-label="White Pawlaroid tee with examples of framed pet photos">${frames}</div>
-      <h1>Let’s make your new favorite tee</h1>
+      <h1>${designDemo ? 'Try a pet photo on a tee' : 'Let’s make your new favorite tee'}</h1>
       <div class="hero-actions">
         ${link(`Start with a photo ${chevron}`, createUrl(state.draft.step, null), 'button hero-button')}
       </div>
@@ -177,7 +178,7 @@ function uploadView() {
   return `<section class="upload-panel">
     <p class="eyebrow">STEP 01 / 03</p><h1>Choose a pet photo.</h1>
     <p>Any photo works! We'll turn it into a Polaroid.</p>
-    <p class="fine photo-privacy">Your photo is processed and saved in this browser for your design. Pawlaroid uses submitted photos for order preparation, fulfillment, and support. ${link('Privacy Policy', policyUrl('privacy-policy'))}</p>
+    <p class="fine photo-privacy">Your photo is processed and saved in this browser for your design. ${designDemo ? '' : 'Pawlaroid uses submitted photos for order preparation, fulfillment, and support.'} ${link('Privacy Policy', policyUrl('privacy-policy'))}</p>
     <div class="drop-zone" data-drop>
       <div class="upload-icon">${photosIcon}</div>
       <p class="drop-title">Drop your photo here</p>
@@ -276,7 +277,7 @@ function reviewView(item, editing) {
     </div>
     <section class="studio-controls">
       <p class="eyebrow">STEP 03 / 03</p><h1>Your Pawlaroid Tee</h1>
-      <div class="price-batch">
+      ${designDemo ? '<p>Preview your framed photo on a virtual tee.</p>' : `<div class="price-batch">
         <p class="product-price">${money()}</p>
         <div class="batch-progress">
           <label for="batch-progress">${product.batch.joined.toLocaleString('en-US')} out of ${product.batch.total.toLocaleString('en-US')} join this batch round!</label>
@@ -287,10 +288,10 @@ function reviewView(item, editing) {
         ${product.sizes.map(size => `<label><input type="radio" name="size" value="${size.id}" ${size.id === item.size ? 'checked' : ''}><span>${size.id}</span></label>`).join('')}
       </div></fieldset>
       <div class="actions">${action((editing ? 'update in cart' : 'Save to cart') + ' ' + arrow, 'save-item', 'button primary', 'id="save-item" disabled')}
-      </div>
+      </div>`}
       <details class="size-guide"><summary>Size guide</summary>
         ${sizeGuideChart()}
-        ${link('Fit and care instructions', policyUrl('size-care-guide'))}
+        ${designDemo ? '' : link('Fit and care instructions', policyUrl('size-care-guide'))}
       </details>
     </section>
   </div>`;
@@ -409,6 +410,11 @@ function success() {
 }
 
 function policies() {
+  if (designDemo) return `<main id="main" tabindex="-1" class="shell narrow">
+    <h1>Photo privacy</h1>
+    <p>The design demo processes your photo in your browser and saves your draft in this browser’s site data. It does not send your photo to Pawlaroid.</p>
+    <p>To remove a saved draft and photo, clear site data for this website in your browser settings.</p>
+  </main>`;
   const requestedId = route().hash.slice(1);
   const activeId = policyGroups.some(group => group.sections.some(section => section.id === requestedId))
     ? requestedId : 'customer-care';
@@ -437,6 +443,10 @@ function render(focus = false) {
   urls.forEach(url => URL.revokeObjectURL(url));
   urls = [];
   let pathname = route().pathname;
+  if (designDemo && ['/cart', '/checkout', '/shop/stripe', '/order/success'].includes(pathname)) {
+    history.replaceState({}, '', '/');
+    pathname = '/';
+  }
   if (['/checkout', '/shop/stripe'].includes(pathname) && (checkoutUnavailable || stripeActive || !state.cart.length || !hasAcknowledgedPolicies())) {
     history.replaceState({}, '', '/cart');
     pathname = '/cart';

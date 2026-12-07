@@ -17,11 +17,11 @@ Select **Start with a photo**, upload a JPEG, PNG, or HEIC/HEIF, choose a photo 
 
 ## Deploy the storefront to Vercel
 
-Run `npm run build` to generate the site in `dist/`. The build publishes the rendered policies, the HEIC decoder, and the storefront files. The Vercel configuration handles direct links and page refreshes.
+Run `npm run build` to generate the non-commercial design demo in `dist/`. It includes the photo editor, HEIC support, tee preview, and a photo privacy page. The Vercel configuration handles direct links and page refreshes.
 
 From this project folder, sign in with `vercel login` and link the folder to the Pawlaroid project with `vercel link`. Run `vercel deploy` for a preview and `vercel deploy --prod` to publish. Add `pawlaroid.co` under the project's Domains settings or use `vercel domains add pawlaroid.co <project>`. Follow the DNS values shown for that project and keep any existing email records in place.
 
-This static build disables checkout. The Stripe server below expects a private persistent filesystem. To accept payments from the Vercel storefront, connect a payment backend with durable private artwork and order storage and verify checkout in Stripe test mode.
+The static demo has no pricing, cart, or checkout. The local Node app retains the storefront workflow. Its Stripe server expects a private persistent filesystem.
 
 ## Stripe Checkout
 
