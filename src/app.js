@@ -211,10 +211,14 @@ function progress(step, reachedStep) {
 
 function uploadView() {
   return `<section class="upload-stage" aria-labelledby="upload-title">
-    <img class="upload-tee" src="${blankShirt}" alt="" width="1400" height="1400" fetchpriority="high">
+    <div class="upload-backdrop">
+      <img class="upload-tee" src="${blankShirt}" alt="" width="1400" height="1400" fetchpriority="high">
+    </div>
     <div class="upload-panel">
-      <p class="eyebrow">STEP 01 / 03</p><h1 id="upload-title">Choose a pet photo.</h1>
-      <p>Any photo works! We'll turn it into a Polaroid.</p>
+      <div class="upload-copy">
+        <p class="eyebrow">STEP 01 / 03</p><h1 id="upload-title">Choose a pet photo.</h1>
+        <p>Any photo works! We'll turn it into a Polaroid.</p>
+      </div>
       <div class="drop-zone" data-drop>
         <div class="upload-icon" aria-hidden="true">${photosIcon}</div>
         <p class="drop-title">Drop your photo here</p>

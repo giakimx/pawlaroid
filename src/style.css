@@ -152,26 +152,36 @@ h2 { font-size: clamp(29px, 4.2vw, 52px); line-height: 1.06; }
 .progress .reached { color: var(--brand-blue); }
 .progress [aria-current] { font-weight: 700; }
 .progress [aria-current] span { color: white; background: var(--brand-blue); border-color: var(--brand-blue); }
-.studio-upload { padding-bottom: 16px; }
-.studio-upload .progress { margin-bottom: 16px; padding-bottom: 0; }
+.shell.studio-upload {
+  display: flex;
+  flex-direction: column;
+  padding-block: clamp(8px, 4.7dvh - 14px, 48px) 0;
+}
+.studio-upload .progress { margin-bottom: clamp(4px, 2dvh, 16px); padding-bottom: 0; }
 .upload-stage {
+  flex: 1;
   position: relative;
   isolation: isolate;
   clip-path: inset(0 0 -100dvh);
-  aspect-ratio: 1.53;
-  min-height: 440px;
-  padding: clamp(54px, 6.3vw, 80px) 12px 24px;
+  padding: clamp(12px, 11dvh - 35px, 80px) 12px 8px;
 }
+.upload-backdrop {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  z-index: -1;
+  pointer-events: none;
+}
+/* After the 14% upward offset, the hem sits about 73% down the image.
+   The height cap leaves room for the hem to extend behind the footer. */
 .upload-tee {
   position: absolute;
   top: 0;
   left: 50%;
-  width: max(100%, 620px);
+  width: min(max(100%, 620px), (100cqh + var(--upload-footer-depth, 64px)) / .74);
   max-width: none;
   height: auto;
   transform: translate(-50%, -14%);
-  z-index: -1;
-  pointer-events: none;
 }
 .upload-panel { text-align: center; max-width: 720px; margin-inline: auto; }
 .studio h1 { font-size: clamp(39px, 5.4vw, 70px); }
@@ -338,7 +348,7 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
   .hero { --hero-price-size: 19.5px; }
   .hero-price { font-size: var(--hero-price-size); }
   .hero:has(.hero-price) .hero-button { font-size: calc(var(--hero-price-size) / var(--hero-button-scale)); }
-  .upload-stage { aspect-ratio: auto; margin-inline: calc(-1 * var(--shell-gutter)); padding-inline: var(--shell-gutter); }
+  .upload-stage { margin-inline: calc(-1 * var(--shell-gutter)); padding-inline: var(--shell-gutter); }
   .drop-zone { position: relative; }
   .drop-zone .drop-title { display: none; }
   .drop-zone .browse { position: static; }
@@ -411,7 +421,7 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
 .cart-preview::backdrop { background: rgb(0 0 0 / 40%); }
 .preview-close { position: absolute; z-index: 1; right: 3px; top: 3px; width: 44px; height: 44px; border: 0; background: transparent; font-size: 24px; }
 #app.landing-page { min-height: 100dvh; overflow: clip; }
-#app:has(> .studio-upload) { overflow: clip; }
+#app:has(> .studio-upload) { min-height: 100dvh; overflow: clip; }
 .landing-page > main { display: flex; }
 .landing-page .site-footer,
 .studio-upload + .site-footer {
@@ -419,6 +429,35 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
   z-index: 1;
 }
 .landing-page .site-footer { padding-block: clamp(8px, 2dvh, 24px); }
+@media (max-height: 700px) {
+  #app:has(> .studio-upload) .site-header { min-height: 52px; padding-block: 4px; }
+  .studio-upload + .site-footer { gap: 4px 16px; padding-block: 4px; }
+  .upload-stage { --upload-footer-depth: 44px; }
+  .upload-copy .eyebrow { margin-bottom: 8px; }
+  .upload-copy > p:last-child { margin: 8px 0 0; }
+  .upload-stage .drop-zone { margin-block: 16px 0; padding-block: 12px; }
+  .upload-stage .browse { min-height: 44px; padding-block: 8px; }
+}
+@media (min-width: 560px) and (max-height: 480px) {
+  .upload-stage { padding-block: 0; }
+  .upload-panel {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 16px;
+    align-items: center;
+  }
+  .upload-panel > :is(a, #upload-status) { grid-column: 1 / -1; justify-self: center; }
+  .upload-stage .drop-zone { margin-block: 0; }
+}
+@media (max-width: 420px) and (max-height: 600px) {
+  .studio-upload + .site-footer { padding-inline: 8px; font-size: 11px; }
+  .studio-upload + .site-footer .footer-links ul { column-gap: 4px; }
+  .studio-upload + .site-footer .footer-instagram { min-width: 32px; }
+  .upload-stage { padding-block: 4px; }
+  .upload-stage .drop-zone { margin-top: 8px; padding-block: 8px; }
+  .upload-stage .upload-icon { height: 32px; }
+  .upload-stage .upload-formats { margin-bottom: 8px; }
+}
 @media (max-height: 500px) {
   .landing-page .site-header { min-height: 48px; padding-block: 2px; }
   .landing-page .site-footer { gap: 0 16px; padding-block: 4px; }
