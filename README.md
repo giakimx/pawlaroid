@@ -23,6 +23,8 @@ From this project folder, sign in with `vercel login` and link the folder to the
 
 The static demo has no pricing, cart, or checkout. The local Node app retains the storefront workflow. Its Stripe server expects a private persistent filesystem.
 
+Set `PAWLAROID_BUILD_MODE=storefront` in a commercial hosting project to publish the static storefront with pricing, the bag, the full policy pages, and simulated checkout. The static storefront does not collect payments. Live checkout requires the Stripe server and durable order storage.
+
 ## Stripe Checkout
 
 Start with a Stripe test key. Set these values through the host's secret configuration or an ignored local file loaded by `node --env-file=.env server.mjs`.
