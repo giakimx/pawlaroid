@@ -317,7 +317,7 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
 .checkout-lines { margin-top: 18px; }
 .order-totals { margin: 18px 0 14px; padding-block: 10px 0; border-top: 1px solid var(--line); font-size: 14px; }
 .order-totals > div { display: flex; justify-content: space-between; gap: 12px; padding-block: 4px; }
-.order-totals > div:last-child { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); font-weight: 700; }
+.order-totals > .order-total-final { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line); font-weight: 700; }
 .order-totals dd { margin: 0; white-space: nowrap; }
 .notification { position: fixed; z-index: 5; inset: auto 18px 18px; margin-inline: auto; width: max-content; max-width: calc(100% - 36px); background: #39251e; color: #fff; padding: 14px 17px; font-size: 14px; }
 [hidden] { display: none !important; }

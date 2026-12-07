@@ -23,4 +23,3 @@ export const product = {
 
 const formatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: product.currency });
 export const money = (cents = product.price) => formatter.format(cents / 100);
-export const shippingFor = subtotal => subtotal > 0 && subtotal <= product.shipping.freeOver ? product.shipping.flatRate : 0;

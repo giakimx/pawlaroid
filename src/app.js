@@ -1,6 +1,6 @@
 import { instagramUrl, legalOperatorName, policyGroups, policyUrl } from './policies.js';
 import { flashPresetVersion } from './flash-preset.js';
-import { money, product, shippingFor } from './config.js';
+import { money, product } from './config.js';
 import { artworkBlob, centered, cropFor, drawArtwork, frameFor, readPhoto } from './image.js';
 import { load, save } from './storage.js';
 
@@ -351,11 +351,11 @@ const hasAcknowledgedPolicies = () => acknowledgment?.cart === state.cart;
 
 const subtotal = items => items.reduce((sum, item) => sum + product.price * item.quantity, 0);
 
-function orderTotals(itemsSubtotal, shipping = shippingFor(itemsSubtotal)) {
+function orderTotals(itemsSubtotal, shipping) {
   return `<dl class="order-totals">
     <div><dt>Subtotal</dt><dd>${money(itemsSubtotal)}</dd></div>
-    <div><dt>U.S. shipping</dt><dd>${shipping === 0 ? 'Free' : money(shipping)}</dd></div>
-    <div><dt>Total before tax</dt><dd>${money(itemsSubtotal + shipping)}</dd></div>
+    ${shipping === undefined ? '' : `<div><dt>U.S. shipping</dt><dd>${shipping === 0 ? 'Free' : money(shipping)}</dd></div>
+    <div class="order-total-final"><dt>Total before tax</dt><dd>${money(itemsSubtotal + shipping)}</dd></div>`}
   </dl>`;
 }
 
@@ -383,7 +383,8 @@ function bagDrawerContent() {
       </li>`).join('')}</ul>` : '<p>Your bag is empty.</p>'}
     </div>
     <div class="bag-drawer-actions">
-      ${state.cart.length ? orderTotals(subtotal(state.cart)) : ''}
+      ${state.cart.length ? `${orderTotals(subtotal(state.cart))}
+        <p class="fine muted">Shipping and tax are calculated at checkout.</p>` : ''}
       ${link('Go to cart ' + arrow, '/cart', 'button primary')}
       <ul class="payment-badges" aria-label="Payment method icons">
         ${paymentBadges.map(([file, name]) => `<li><img src="/assets/payment/${file}.svg" alt="${name}" width="38" height="24"></li>`).join('')}
@@ -425,7 +426,7 @@ function cart() {
     </ul>
     <aside class="summary"><h2>Order summary</h2>
       ${orderTotals(subtotal(state.cart))}
-      <p class="fine muted">${checkoutUnavailable ? 'Online checkout is coming soon.' : 'Applicable tax is shown at checkout.'}</p>
+      <p class="fine muted">${checkoutUnavailable ? 'Online checkout is coming soon.' : 'Shipping and tax are calculated at checkout.'}</p>
       ${storesOrderFiles ? '<p class="fine">Your original photo and print file are saved privately with your order.</p>' : ''}
       ${policyContent?.checkoutMode === 'test' ? '<p class="fine">Stripe test mode. No real payment is collected.</p>' : ''}
       <div class="checkout-policies">
@@ -466,7 +467,7 @@ function success() {
     <p class="eyebrow">PROTOTYPE · ORDER COMPLETE</p><h1>Simulated order placed.</h1>
     <p>Order reference <strong>${order.id}</strong>. ${order.archiveId ? 'The original photo and print file were saved on the test server.' : 'This demo order stays in this browser.'}</p>
     <ul class="checkout-lines">${order.items.map(item => `<li><span>${product.name} · ${item.size} · ${item.orientation} × ${item.quantity}</span><strong>${money(item.unitPrice * item.quantity)}</strong></li>`).join('')}</ul>
-    ${order.shipping === undefined ? '' : orderTotals(order.subtotal, order.shipping)}
+    ${order.subtotal === undefined ? '' : orderTotals(order.subtotal, order.shipping)}
     ${link('Back to Pawlaroid', '/', 'button primary')}
   </main>`;
 }
@@ -702,7 +703,6 @@ async function handleAction(name, id) {
         id: 'DEMO-' + crypto.randomUUID().slice(0, 8).toUpperCase(),
         items: state.cart.map(item => ({ ...item, unitPrice: product.price })),
         subtotal: itemsSubtotal,
-        shipping: shippingFor(itemsSubtotal),
         policyAcknowledgment: { version: acknowledgment.version, acceptedAt: acknowledgment.acceptedAt },
       };
       if (storesOrderFiles) {
