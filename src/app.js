@@ -9,7 +9,7 @@ const blankShirt = frontMockup;
 const bag = '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4.5 8h15l1 13h-17l1-13Z"/><path d="M8.5 10V6a3.5 3.5 0 0 1 7 0v4"/></svg>';
 const photosIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h11a2 2 0 0 1 2 2v10"/><rect x="3" y="7" width="15" height="13" rx="2"/><circle cx="8" cy="11.5" r="1"/><path d="m4 18 4-4 3 2 3-4 4 4"/></svg>';
 const pencilIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4.5-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20Z"/></svg>';
-const backShirt = '/assets/mockups/white-tee-blank-back.png';
+const backShirt = '/assets/mockups/white-tee-blank-back.webp';
 const chevron = '<span class="mockup-chevron" aria-hidden="true"></span>';
 const arrow = '<span aria-hidden="true">→</span>';
 const emptyDesign = () => ({ id: crypto.randomUUID(), source: null, orientation: 'horizontal', crop: { ...centered }, size: '', step: 1 });
@@ -23,6 +23,8 @@ let bitmap;
 let urls = [];
 let queue = Promise.resolve();
 let acknowledgment = null;
+let preparedPreview;
+let frontMockupWarmed = false;
 const mobileLayout = window.matchMedia('(max-width: 720px)');
 const designDemo = document.querySelector('meta[name="pawlaroid-mode"]')?.content === 'design-demo';
 const policyContentRequest = designDemo ? Promise.resolve(null) : fetch('/policy-content.json')
@@ -31,7 +33,7 @@ const policyContentRequest = designDemo ? Promise.resolve(null) : fetch('/policy
 
 
 try {
-  state = (await load()) ?? state;
+  state = { ...state, ...await load() };
   loadedStorage = true;
 } catch {
   // Continue in memory when the browser does not allow storage.
@@ -40,8 +42,9 @@ const policyContent = await policyContentRequest;
 const stripeActive = ['test', 'live'].includes(policyContent?.checkoutMode);
 const checkoutUnavailable = policyContent?.checkoutMode === 'unavailable';
 const storesOrderFiles = policyContent?.storesOrderFiles === true;
-const shippingCheckoutNote = stripeActive && policyContent.calculatesTax === false
-  ? 'Shipping is calculated at checkout.' : 'Shipping and tax are calculated at checkout.';
+const shippingCheckoutNote = stripeActive && policyContent.calculatesTax
+  ? 'Shipping and tax are calculated at checkout.' : 'Tax included, shipping calculated at checkout.';
+let batchCount = product.batch.startingCount;
 let stripeOrder = null;
 const paymentReference = () => route().searchParams.get('order');
 
@@ -83,21 +86,30 @@ async function uploadCheckoutArtwork(attempt, kind, file) {
   return reference;
 }
 
+async function prepareTeePreviews(cart) {
+  const shirt = new Image();
+  shirt.src = blankShirt;
+  await shirt.decode();
+  const previews = [];
+  for (const item of cart) previews.push(await teePreviewBlob(item, shirt));
+  return previews;
+}
+
 async function submitOrderFiles(attempt, endpoint) {
   if (state.cart.length > 10) throw new Error('Checkout supports up to 10 different designs per order.');
   if (state.cart.some(item => !item.source?.original)) {
     throw new Error('Edit each older design and upload its original photo again before checking out.');
   }
+  const cart = state.cart;
+  const thumbnails = (preparedPreview?.cart === cart && await preparedPreview.images)
+    || await prepareTeePreviews(cart);
   const items = [];
-  const shirt = new Image();
-  shirt.src = blankShirt;
-  await shirt.decode();
-  for (const item of state.cart) {
-    const { size, orientation, quantity, source, artwork } = item;
-    const thumbnail = await teePreviewBlob(item, shirt);
-    const original = await uploadCheckoutArtwork(attempt, 'original', source.original);
-    const print = await uploadCheckoutArtwork(attempt, 'print', artwork);
-    const preview = await uploadCheckoutArtwork(attempt, 'preview', thumbnail);
+  for (const [index, { size, orientation, quantity, source, artwork }] of cart.entries()) {
+    const [original, print, preview] = await Promise.all([
+      uploadCheckoutArtwork(attempt, 'original', source.original),
+      uploadCheckoutArtwork(attempt, 'print', artwork),
+      uploadCheckoutArtwork(attempt, 'preview', thumbnails[index]),
+    ]);
     items.push({ size, orientation, quantity, original, print, preview });
   }
   return checkoutJSON(endpoint, {
@@ -148,11 +160,11 @@ async function checkStripeOrder() {
   }
 }
 
-async function persist(snapshot = state) {
+async function persist(snapshot = state, saveBag = false) {
   // A failed read may hide an existing bag. Keep this session in memory so it cannot overwrite that bag.
   if (!loadedStorage) return false;
   const copy = structuredClone(snapshot);
-  const operation = queue.then(() => save(copy)).then(() => true, () => false);
+  const operation = queue.then(() => save(copy, saveBag)).then(() => true, () => false);
   queue = operation;
   return operation;
 }
@@ -307,7 +319,7 @@ function tee(item, preview = false) {
     artwork = `<img src="${url}" alt="">`;
   }
   const frameEdges = `--photo-side:${frame.side / frame.width * 100}%;--photo-top:${frame.top / frame.height * 100}%;--photo-bottom:${(frame.top + frame.photoHeight) / frame.height * 100}%`;
-  return `<div class="tee"><img src="${blankShirt}" alt="White T-shirt with the framed pet photo on the chest">
+  return `<div class="tee"><img src="${blankShirt}" alt="White T-shirt with the framed pet photo on the chest" width="1400" height="1400"${preview ? ' fetchpriority="high"' : ''}>
     <div class="tee-art" style="${placement}">${artwork}</div>
     <div class="tee-frame-tone" style="${placement};${frameEdges};--frame-tone:${product.mockup.frameTone}" aria-hidden="true"></div>
   </div>`;
@@ -350,6 +362,7 @@ function reviewView(item, editing) {
       <div class="preview-stage tee-stage">
         <div id="shirt-front" data-front>${tee(item, true)}</div>
         <div id="shirt-back" data-back hidden>${teeBack()}</div>
+        ${action('Zoom in', 'zoom-tee', 'tee-zoom-button', 'aria-controls="shirt-front shirt-back"')}
         ${action(chevron, 'flip-tee', 'mockup-toggle', 'aria-controls="shirt-front shirt-back" aria-label="Show back of T-shirt"')}
       </div>
       ${link(pencilIcon + ' Edit photo', createUrl(2), 'text-link photo-action')}
@@ -359,8 +372,8 @@ function reviewView(item, editing) {
       ${designDemo ? '<p>Preview your framed photo on a virtual tee.</p>' : `<div class="price-batch">
         <p class="product-price">${money()}</p>
         <div class="batch-progress">
-          <label for="batch-progress">${product.batch.joined.toLocaleString('en-US')} out of ${product.batch.total.toLocaleString('en-US')} join this batch round!</label>
-          <progress id="batch-progress" value="${product.batch.joined}" max="${product.batch.total}"></progress>
+          <label for="batch-progress"><span data-batch-count>${batchCount.toLocaleString('en-US')}</span> out of ${product.batch.total.toLocaleString('en-US')} join this batch round!</label>
+          <progress id="batch-progress" value="${Math.min(batchCount, product.batch.total)}" max="${product.batch.total}"></progress>
         </div>
       </div>
       <fieldset><legend>Select size</legend><div class="sizes">
@@ -481,6 +494,7 @@ function cart() {
         ${policyContent ? '' : '<p>Policies could not be loaded. Reload this page to continue.</p>'}
       </div>
       ${action('Checkout ' + arrow, 'checkout', 'button primary', `id="cart-checkout" ${!checkoutUnavailable && hasAcknowledgedPolicies() ? '' : 'disabled'}`)}
+      <p id="checkout-status" class="fine" role="status" hidden></p>
     </aside></div>
   </main>`;
 }
@@ -582,8 +596,25 @@ function render(focus = false) {
     '<dialog id="bag-drawer" class="bag-drawer" aria-labelledby="bag-drawer-title"></dialog>' +
     '<div class="notification" id="notice" role="alert" hidden></div>';
   message(notice);
+  const batchProgress = app.querySelector('#batch-progress');
+  if (batchProgress) {
+    fetch('/api/checkout/batch-count').then(response => response.ok ? response.json() : null).then(result => {
+      if (!Number.isSafeInteger(result?.count) || result.count < product.batch.startingCount) return;
+      batchCount = Math.max(batchCount, result.count);
+      if (batchProgress.isConnected) {
+        batchProgress.value = Math.min(batchCount, batchProgress.max);
+        app.querySelector('[data-batch-count]').textContent = batchCount.toLocaleString('en-US');
+      }
+    }).catch(() => {});
+  }
   if (pathname === '/' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     void playLandingSlideshow(app.querySelector('.hero-tees'));
+  }
+  if (pathname === '/' && !frontMockupWarmed) {
+    frontMockupWarmed = true;
+    const nextImage = new Image();
+    nextImage.fetchPriority = 'low';
+    nextImage.src = blankShirt;
   }
   const section = pathname === '/policies' ? document.getElementById(route().hash.slice(1)) : null;
   if (section?.classList.contains('policy-section')) {
@@ -680,7 +711,7 @@ function updateSaveButton() {
 }
 
 async function commit(next) {
-  const saved = await persist(next);
+  const saved = await persist(next, next.cart !== state.cart);
   state = next;
   return saved;
 }
@@ -731,9 +762,13 @@ async function handleAction(name, id) {
     case 'checkout':
       if (!checkoutUnavailable && hasAcknowledgedPolicies()) {
         if (stripeActive) {
+          const status = app.querySelector('#checkout-status');
+          status.hidden = false;
+          status.textContent = 'Opening secure checkout…';
           try {
             await stripeCheckout();
           } catch (error) {
+            status.hidden = true;
             message(error.message || 'Checkout is temporarily unavailable. Try again.');
           }
         } else navigate('/shop/stripe');
@@ -787,8 +822,8 @@ function flipTee(button) {
   const front = preview.querySelector('[data-front]');
   const back = preview.querySelector('[data-back]');
   if (teeGesture?.stage === preview) {
-    teeGesture.shirt.style.removeProperty('transform');
-    preview.classList.remove('is-pinched');
+    Object.assign(teeGesture, { x: 0, y: 0, scale: 1 });
+    applyTeeZoom(teeGesture);
     teeGesture = null;
   }
   front.hidden = !front.hidden;
@@ -838,6 +873,11 @@ app.addEventListener('click', async event => {
     flipTee(button);
     return;
   }
+  if (button.dataset.action === 'zoom-tee') {
+    const stage = button.closest('.tee-stage');
+    toggleTeeZoom(getTeeGesture(stage.querySelector(':is([data-front], [data-back]):not([hidden]) .tee'), stage));
+    return;
+  }
   if (button.dataset.action === 'preview-item') {
     const preview = document.getElementById(button.getAttribute('aria-controls'));
     preview.showModal();
@@ -867,6 +907,9 @@ app.addEventListener('change', async ({ target }) => {
     acknowledgment = target.checked
       ? { cart: state.cart, version: policyContent.version, acceptedAt: new Date().toISOString() }
       : null;
+    if (stripeActive && acknowledgment && preparedPreview?.cart !== state.cart) {
+      preparedPreview = { cart: state.cart, images: prepareTeePreviews(state.cart).catch(() => null) };
+    }
     app.querySelector('#cart-checkout').disabled = checkoutUnavailable || !hasAcknowledgedPolicies();
   }
   if (target.name === 'orientation') {
@@ -932,18 +975,35 @@ function gestureMetrics(points) {
   };
 }
 
-function startTeeGesture(shirt, stage, event) {
+function getTeeGesture(shirt, stage) {
   if (teeGesture?.shirt !== shirt) {
     const bounds = shirt.getBoundingClientRect();
     teeGesture = { shirt, stage, bounds, points: new Map(), x: 0, y: 0, scale: 1 };
   }
-  const gesture = teeGesture;
+  return teeGesture;
+}
+
+function applyTeeZoom({ shirt, stage, x, y, scale }) {
+  stage.classList.toggle('is-pinched', scale > 1);
+  stage.querySelector('.tee-zoom-button').textContent = scale > 1 ? 'Zoom out' : 'Zoom in';
+  shirt.style.transform = scale === 1 ? '' : `translate(${x}px, ${y}px) scale(${scale})`;
+}
+
+function toggleTeeZoom(gesture) {
+  Object.assign(gesture, { x: 0, y: 0, scale: gesture.scale > 1 ? 1 : 2 });
+  applyTeeZoom(gesture);
+}
+
+function startTeeGesture(shirt, stage, event) {
+  const gesture = getTeeGesture(shirt, stage);
   if (gesture.points.size >= 2) return;
   if (!gesture.points.size) {
     gesture.swipeStart = pointerPoint(event);
     gesture.canSwipe = gesture.scale === 1;
+    gesture.canTap = true;
   } else {
     gesture.canSwipe = false;
+    gesture.canTap = false;
   }
   gesture.points.set(event.pointerId, pointerPoint(event));
   gesture.start = { ...gestureMetrics(gesture.points), offsetX: gesture.x, offsetY: gesture.y, scale: gesture.scale };
@@ -955,7 +1015,8 @@ function moveTeeGesture(event) {
   if (!gesture?.points.has(event.pointerId)) return;
   gesture.points.set(event.pointerId, pointerPoint(event));
   const center = gestureMetrics(gesture.points);
-  const { start, bounds, stage, shirt } = gesture;
+  const { start, bounds } = gesture;
+  if (Math.hypot(event.clientX - gesture.swipeStart.x, event.clientY - gesture.swipeStart.y) > 8) gesture.canTap = false;
   if (!center.distance && start.scale === 1) return;
 
   const scale = center.distance ? Math.max(1, Math.min(3, start.scale * center.distance / start.distance)) : start.scale;
@@ -967,8 +1028,7 @@ function moveTeeGesture(event) {
   gesture.x = Math.max(-maxX, Math.min(maxX, center.x - start.x + anchorX * (1 - ratio) + start.offsetX * ratio));
   gesture.y = Math.max(-maxY, Math.min(maxY, center.y - start.y + anchorY * (1 - ratio) + start.offsetY * ratio));
   gesture.scale = scale;
-  stage.classList.toggle('is-pinched', scale > 1);
-  shirt.style.transform = scale === 1 ? '' : `translate(${gesture.x}px, ${gesture.y}px) scale(${scale})`;
+  applyTeeZoom(gesture);
 }
 
 function finishTeeGesture(event) {
@@ -978,9 +1038,14 @@ function finishTeeGesture(event) {
     gesture.start = { ...gestureMetrics(gesture.points), offsetX: gesture.x, offsetY: gesture.y, scale: gesture.scale };
     return;
   }
-  if (event.type !== 'pointerup' || !gesture.canSwipe) return;
+  if (event.type !== 'pointerup') return;
   const dx = event.clientX - gesture.swipeStart.x;
   const dy = event.clientY - gesture.swipeStart.y;
+  if (gesture.canTap && Math.hypot(dx, dy) <= 8) {
+    toggleTeeZoom(gesture);
+    return;
+  }
+  if (!gesture.canSwipe) return;
   if (Math.abs(dx) < 36 || Math.abs(dx) <= Math.abs(dy) * 1.3) return;
   if ((dx < 0) === !gesture.stage.querySelector('[data-front]').hidden) {
     flipTee(gesture.stage.querySelector('[data-action="flip-tee"]'));

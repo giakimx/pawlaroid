@@ -33,6 +33,7 @@ const localPort = process.env.PORT || '4173';
 const allowedOrigins = origin ? [origin] : [`http://127.0.0.1:${localPort}`, `http://localhost:${localPort}`];
 const maxLines = 10;
 const artworkKinds = ['original', 'print', 'preview'];
+const batchPrefix = 'batch-paid/';
 const directory = orderDirectory && resolve(orderDirectory);
 const publicFolders = ['assets', 'src'].map(folder => fileURLToPath(new URL('./' + folder + '/', import.meta.url)));
 if (directory && publicFolders.some(folder => (directory + '/').startsWith(folder))) {
@@ -269,17 +270,35 @@ async function handleWebhook(request) {
   }
   // A signed webhook can recover the session if Stripe created it but the API response was lost.
   if (!savedSession) await saveRecord(id, 'session', { id: session.id });
-  await saveRecord(id, 'payment', {
-    stripeSession: session.id,
-    paymentIntent: session.payment_intent,
-    paidAt: new Date(event.created * 1000).toISOString(),
-    total: session.amount_total,
-    currency: session.currency,
-  });
+  const previousPayment = await readRecord(id, 'payment');
+  const batchUnits = previousPayment
+    ? previousPayment.batchUnits
+    : order.items.reduce((sum, item) => sum + item.quantity, 0);
+  if (!previousPayment) {
+    await saveRecord(id, 'payment', {
+      stripeSession: session.id,
+      paymentIntent: session.payment_intent,
+      paidAt: new Date(event.created * 1000).toISOString(),
+      total: session.amount_total,
+      currency: session.currency,
+      batchUnits,
+    });
+  }
+  if (batchUnits) await storage.writeOnce(`${batchPrefix}${id}-${batchUnits}`, 'paid');
 }
 
 export async function checkoutRequest(request, response, url, policyVersion) {
   try {
+    if (request.method === 'GET' && url.pathname === '/api/checkout/batch-count') {
+      const names = stripeReady ? await storage.listNames(batchPrefix) : [];
+      const units = names.reduce((sum, name) => {
+        const match = name.match(/^[a-f0-9]{64}-(\d+)$/);
+        return sum + Number(match?.[1] ?? 0);
+      }, 0);
+      response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'public, max-age=0, s-maxage=15' });
+      return response.end(JSON.stringify({ count: product.batch.startingCount + units }));
+    }
     if (directArtworkUploads && request.method === 'POST' && url.pathname === '/api/checkout/upload-token') {
       return json(response, 200, await ticketForArtwork(request, policyVersion));
     }

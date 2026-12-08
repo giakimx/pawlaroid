@@ -1,4 +1,4 @@
-import { BlobError, BlobNotFoundError, get, head, put } from '@vercel/blob';
+import { BlobError, BlobNotFoundError, get, head, list, put } from '@vercel/blob';
 import { generateClientTokenFromReadWriteToken } from '@vercel/blob/client';
 import { InvalidArtwork } from './order-artwork.mjs';
 
@@ -17,6 +17,16 @@ export function blobOrderStorage(token, mode) {
   }
 
   return {
+    async listNames(prefix) {
+      const names = [];
+      let cursor;
+      do {
+        const page = await list({ token, prefix: key(prefix), cursor });
+        names.push(...page.blobs.map(blob => blob.pathname.slice(key(prefix).length)));
+        cursor = page.cursor;
+      } while (cursor);
+      return names;
+    },
     async read(path, maxBytes = 256 * 1024) {
       const result = await get(key(path), { ...options, useCache: false });
       if (!result) return null;

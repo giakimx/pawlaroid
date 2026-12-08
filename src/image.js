@@ -3,7 +3,7 @@ import { applyFlashPreset, flashPresetVersion } from './flash-preset.js';
 
 export const centered = { x: 0.5, y: 0.5, zoom: 1 };
 export const ratios = { horizontal: 4 / 3, vertical: 3 / 4 };
-export const frontMockup = '/assets/mockups/white-tee-blank-front.png';
+export const frontMockup = '/assets/mockups/white-tee-blank-front.webp';
 
 const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
 

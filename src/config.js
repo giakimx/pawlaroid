@@ -13,7 +13,7 @@ export const product = {
     { id: '3XL', in: { length: 30.71, shoulder: 23.82, chest: 24.61, sleeve: 9.45 }, cm: { length: 78, shoulder: 60.5, chest: 62.5, sleeve: 24 } },
   ],
   maxQuantity: 10,
-  batch: { joined: 713, total: 1000 },
+  batch: { startingCount: 117, total: 100 },
   frame: { version: 'prototype-1', side: 0.055, top: 0.055, bottom: 0.16, color: '#fff' },
   print: { width: 4, height: 4, dpi: 300 },
   mockup: { version: 'prototype-1', x: 0.5, y: 0.340, width: 0.14, height: 0.14, frameTone: 20, archivePixels: 800 },

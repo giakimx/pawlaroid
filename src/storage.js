@@ -1,4 +1,7 @@
 let connection;
+let lastSavedAt = 0;
+const backupCache = 'pawlaroid-bag';
+const backupKey = '/.pawlaroid/bag';
 
 function openDatabase() {
   if (connection) return connection;
@@ -53,10 +56,53 @@ async function transact(mode, operation) {
   }
 }
 
-export function load() {
-  return transact('readonly', store => store.get('shop'));
+async function readBackup(response) {
+  const files = await response.formData();
+  const state = JSON.parse(files.get('cart'), (_key, value) =>
+    value?.pawlaroidBlob ? files.get(value.pawlaroidBlob) : value);
+  return { cart: state };
 }
 
-export function save(state) {
-  return transact('readwrite', store => store.put(state, 'shop'));
+async function saveBackup({ savedAt, state }) {
+  const files = new FormData();
+  const blobs = new Map();
+  files.set('cart', JSON.stringify(state.cart, (_key, value) => {
+    if (!(value instanceof Blob)) return value;
+    if (!blobs.has(value)) {
+      const name = 'photo-' + blobs.size;
+      blobs.set(value, name);
+      files.set(name, value);
+    }
+    return { pawlaroidBlob: blobs.get(value) };
+  }));
+  const cache = await caches.open(backupCache);
+  await cache.put(backupKey, new Response(files, { headers: { 'X-Pawlaroid-Saved-At': String(savedAt) } }));
+}
+
+export async function load() {
+  const [primary, backup] = await Promise.allSettled([
+    transact('readonly', store => store.get('shop')),
+    Promise.resolve().then(() => caches.match(backupKey, { cacheName: backupCache })),
+  ]);
+  if (primary.status === 'rejected' && backup.status === 'rejected') throw primary.reason;
+  const record = primary.value;
+  const backupTime = Number(backup.value?.headers.get('X-Pawlaroid-Saved-At')) || 0;
+  lastSavedAt = Math.max(record?.savedAt ?? 0, backupTime);
+  if (backupTime > (record?.savedAt ?? 0)) {
+    try {
+      return { ...(record?.state ?? record), ...await readBackup(backup.value) };
+    } catch (error) {
+      if (!record) throw error;
+    }
+  }
+  return record?.state ?? record;
+}
+
+export async function save(state, saveBag) {
+  lastSavedAt = Math.max(lastSavedAt + 1, Date.now());
+  const record = { savedAt: lastSavedAt, state };
+  const primary = transact('readwrite', store => store.put(record, 'shop'));
+  if (!saveBag) return primary;
+  const results = await Promise.allSettled([primary, saveBackup(record)]);
+  if (results.every(result => result.status === 'rejected')) throw results[0].reason;
 }

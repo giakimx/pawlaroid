@@ -9,11 +9,13 @@
   <link rel="icon" href="/assets/logos/icon-black.svg" type="image/svg+xml">
   <link rel="icon" href="/assets/logos/icon-white.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)">
   <script>
-    if (location.pathname === '/') {
+    if (location.pathname === '/' || location.pathname === '/create') {
       const poster = document.createElement('link');
       poster.rel = 'preload';
       poster.as = 'image';
-      poster.href = '/assets/landing/tee-64.webp';
+      poster.href = location.pathname === '/'
+        ? '/assets/landing/tee-64.webp'
+        : '/assets/mockups/white-tee-blank-front.webp';
       poster.setAttribute('fetchpriority', 'high');
       document.head.append(poster);
     }

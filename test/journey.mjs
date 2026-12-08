@@ -209,7 +209,7 @@ try {
   await heading('Your Pawlaroid Tee');
   await reviewReady();
   assert.equal(await evaluate('document.querySelector("#save-item").disabled'), true);
-  assert.equal(await evaluate('document.querySelector("#batch-progress").position'), 0.713);
+  assert.equal(await evaluate('document.querySelector("#batch-progress").position'), 1);
   assert.equal(await evaluate(`(() => {
     const shirt = document.querySelector('#shirt-front .tee').getBoundingClientRect();
     const art = document.querySelector('#shirt-front .tee-art').getBoundingClientRect();

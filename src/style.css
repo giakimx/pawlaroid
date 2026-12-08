@@ -269,7 +269,7 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
 .actions { display: grid; align-items: start; justify-items: start; gap: 4px; margin-top: 20px; }
 .actions .button { min-width: min(100%, 236px); }
 .tee { position: relative; width: 100%; background: #fff; }
-.tee > img { width: 100%; aspect-ratio: 1; }
+.tee > img { width: 100%; height: auto; aspect-ratio: 1; }
 .tee-art, .tee-frame-tone { position: absolute; transform: translateX(-50%); }
 .tee-art { mix-blend-mode: multiply; }
 .tee-frame-tone {
@@ -379,11 +379,23 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
   .progress { justify-content: center; margin-bottom: 20px; gap: clamp(8px, 3vw, 22px); }
   .progress li { font-size: 12px; }
   .studio-grid, .cart-grid { grid-template-columns: minmax(0, 1fr); gap: 18px; }
-  .crop-grid { grid-template-areas: "heading" "photo" "controls"; grid-template-rows: auto; }
-  .crop-heading { padding-top: 0; }
+  .shell:has(> .crop-grid) > .progress { margin-bottom: 9px; padding-bottom: 0; }
+  .crop-grid { grid-template-areas: "heading" "photo" "controls"; grid-template-rows: auto; row-gap: 7px; }
+  .crop-heading { padding-top: 0; margin-bottom: 11px; }
+  .crop-grid .photo-column { container-type: inline-size; }
+  .crop-grid .studio-controls fieldset { margin-top: 3px; }
   .cart-grid { grid-template-areas: "heading" "items" "summary"; }
-  .crop-stage { aspect-ratio: 1 / .8; padding-inline: 6%; }
-  .crop-preview { max-height: min(100%, 330px); }
+  .crop-stage {
+    /* Leave room for the scaled artwork above the instructions. */
+    --crop-scale-clearance: 12px;
+    aspect-ratio: auto;
+    block-size: calc(80cqi + 2 * var(--crop-scale-clearance));
+    padding-inline: 6%;
+    padding-top: calc(var(--crop-gap) + var(--crop-scale-clearance));
+    row-gap: calc(var(--crop-gap) + var(--crop-scale-clearance));
+  }
+  .crop-preview { max-height: min(100%, 330px); transform: scale(1.1); }
+  .crop-instructions { column-gap: 6px; }
   .studio-controls .zoom, .crop-pointer-help { display: none; }
   .crop-touch-help { display: inline; }
   .tee-stage { max-width: 100%; }
@@ -391,6 +403,10 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
   .actions .button { width: 100%; }
   .cart-item { grid-template-columns: clamp(64px, 20vw, 130px) minmax(0, 1fr) auto; }
   .line-details h2 { font-size: 21px; }
+}
+@media (max-width: 440px) {
+  .crop-instructions { flex-direction: column; }
+  .crop-instructions .text-link { align-items: flex-start; padding-top: 5.5px; }
 }
 @media (max-width: 370px) {
   .line-actions { gap: 9px; }
@@ -523,7 +539,22 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
 :is(.tee-stage, .cart-preview-stage) .tee { cursor: zoom-in; touch-action: none; user-select: none; }
 :is(.tee-stage, .cart-preview-stage) .tee.is-zoomed { transform: scale(2); cursor: move; }
 .tee-stage .mockup-toggle { z-index: 1; }
+.tee-zoom-button { display: none; }
 @media (max-width: 720px) {
+  .tee-zoom-button {
+    display: inline-flex;
+    align-items: center;
+    position: absolute;
+    z-index: 1;
+    inset: auto auto 8px 8px;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    background: var(--paper);
+    color: var(--ink);
+    font-size: 13px;
+  }
+  .tee-zoom-button:focus-visible { outline-offset: 2px; }
   .tee-stage .tee { touch-action: pan-y; }
   .tee-stage.is-pinched .tee { touch-action: none; }
   .tee-stage .tee img { -webkit-user-drag: none; }
@@ -532,7 +563,7 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
 .drop-zone, .preview-stage, .cart-preview, .summary, .notification,
 .line-actions select, .cart-item > .tee, .skip { border-radius: var(--box-radius); }
 .preview-stage { border: 1px solid var(--line); }
-.cart-item > .tee { overflow: hidden; }
+.cart-item > .tee { align-self: start; aspect-ratio: 1; overflow: hidden; }
 
 .bag-drawer {
   position: fixed;

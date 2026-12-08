@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { link, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { product } from './src/config.js';
 import { dimensions, frameFor, isHeif } from './src/image.js';
@@ -72,6 +72,14 @@ async function linkFile(source, destination) {
 
 export function filesystemOrderStorage(directory) {
   return {
+    async listNames(prefix) {
+      try {
+        return await readdir(join(directory, prefix));
+      } catch (error) {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      }
+    },
     async read(path) {
       try {
         return await readFile(join(directory, path));
@@ -148,17 +156,20 @@ export async function archiveArtwork(storage, id, attempt, items) {
     const originalPath = id + '/' + prefix + '-original.' + original.extension;
     const printPath = id + '/' + prefix + '-print.png';
     const previewPath = id + '/' + prefix + '-preview.png';
-    const rawPrint = await readStagedArtwork(storage, stagePath(attempt, 'print', print), print, 'print');
-    const { bytes, ...printDimensions } = preparePrint(rawPrint, item.orientation);
-    const previewBytes = await readStagedArtwork(storage, stagePath(attempt, 'preview', preview), preview, 'preview');
     const stagedOriginal = stagePath(attempt, 'original', original);
-    if (storage.archiveOriginal) {
-      await storage.archiveOriginal(stagedOriginal, originalPath);
-    } else {
-      await storage.writeOnce(originalPath, await readStagedArtwork(storage, stagedOriginal, original, 'original'));
-    }
-    await storage.writeOnce(printPath, bytes);
-    await storage.writeOnce(previewPath, previewBytes);
+    const [rawPrint, previewBytes, originalBytes] = await Promise.all([
+      readStagedArtwork(storage, stagePath(attempt, 'print', print), print, 'print'),
+      readStagedArtwork(storage, stagePath(attempt, 'preview', preview), preview, 'preview'),
+      storage.archiveOriginal ? null : readStagedArtwork(storage, stagedOriginal, original, 'original'),
+    ]);
+    const { bytes, ...printDimensions } = preparePrint(rawPrint, item.orientation);
+    await Promise.all([
+      storage.archiveOriginal
+        ? storage.archiveOriginal(stagedOriginal, originalPath)
+        : storage.writeOnce(originalPath, originalBytes),
+      storage.writeOnce(printPath, bytes),
+      storage.writeOnce(previewPath, previewBytes),
+    ]);
     archived.push({
       ...item,
       original: { ...original, path: originalPath },
