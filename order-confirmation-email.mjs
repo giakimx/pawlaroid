@@ -5,6 +5,7 @@ import { mapCheckoutLines } from './src/checkout-batches.js';
 import { money, product } from './src/config.js';
 
 const sender = 'hey.pawlaroid@gmail.com';
+const orderSender = 'orders@pawlaroid.co';
 const addressPattern = /^[^\s<>()\[\],;:"\\@]+@[^\s<>()\[\],;:"\\@]+$/u;
 const stripePayments = 'https://dashboard.stripe.com/acct_1UkCbfPrpbAZw2mt/payments';
 const productionImages = 'https://vercel.com/giakimx-6477s-projects/pawlaroid/stores/blob/store_m8ovW5H0hNd7bRIf/manage-blobs?directory=checkout%2Flive';
@@ -77,13 +78,26 @@ export function confirmationMessage(id, receipt, receiptUrl, thumbnails = [], fu
   };
 }
 
-export function gmailTransport(password) {
+function smtpTransport(host, user, pass) {
   return nodemailer.createTransport({
-    host: 'smtp.gmail.com', port: 465, secure: true,
-    auth: { user: sender, pass: password.replace(/\s/g, '') },
+    host, port: 465, secure: true,
+    auth: { user, pass },
     connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 15_000,
     disableFileAccess: true, disableUrlAccess: true,
   });
+}
+
+export function gmailTransport(password) {
+  return smtpTransport('smtp.gmail.com', sender, password.replace(/\s/g, ''));
+}
+
+export function resendTransport(apiKey) {
+  const transport = smtpTransport('smtp.resend.com', 'resend', apiKey.trim());
+  return {
+    sendMail(message) {
+      return transport.sendMail({ ...message, from: { ...message.from, address: orderSender } });
+    },
+  };
 }
 
 async function sendOnce(storage, transport, id, type, message) {
@@ -95,11 +109,11 @@ async function sendOnce(storage, transport, id, type, message) {
   try {
     await transport.sendMail(await message());
   } catch (error) {
-    // Explicit rejection or failure before SMTP DATA is safe to retry. Keep the claim if Gmail may have accepted the message.
+    // Explicit rejection or failure before SMTP DATA is safe to retry. Keep the claim if the provider may have accepted the message.
     if (error.responseCode >= 400 || ['CONN', 'EHLO', 'HELO', 'STARTTLS', 'AUTH', 'MAIL FROM', 'RCPT TO'].includes(error.command)) {
       await storage.remove([claim]);
     }
-    throw new Error(`Gmail ${type} failed for order ${id} (${error.code ?? 'unknown SMTP error'}).`);
+    throw new Error(`SMTP ${type} failed for order ${id} (${error.code ?? 'unknown SMTP error'}).`);
   }
   await storage.writeOnce(sent, JSON.stringify({ sentAt: new Date().toISOString() }));
   return true;
@@ -120,7 +134,7 @@ function readThumbnails(storage, id, artworkItems) {
   });
 }
 
-export async function sendOrderConfirmation(storage, transport, id, receipt, receiptUrl, artworkItems = [], fulfillmentFolder = null) {
+export async function sendOrderConfirmation(storage, transport, id, receipt, receiptUrl, artworkItems = [], fulfillmentFolder = null, fulfillmentTransport = transport) {
   let thumbnails;
   const makeMessage = async folder => confirmationMessage(id, receipt, receiptUrl,
     await (thumbnails ??= readThumbnails(storage, id, artworkItems)), folder);
@@ -128,7 +142,7 @@ export async function sendOrderConfirmation(storage, transport, id, receipt, rec
     ? sendOnce(storage, transport, id, 'customer-confirmation', makeMessage)
     : Promise.reject(new Error('Checkout is missing a valid confirmation email address.'))];
   if (fulfillmentFolder) {
-    deliveries.push(sendOnce(storage, transport, id, 'fulfillment-notification', () => makeMessage(fulfillmentFolder)));
+    deliveries.push(sendOnce(storage, fulfillmentTransport, id, 'fulfillment-notification', () => makeMessage(fulfillmentFolder)));
   }
   const results = await Promise.allSettled(deliveries);
   for (const result of results) {

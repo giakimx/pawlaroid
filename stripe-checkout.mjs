@@ -8,14 +8,16 @@ import { blobOrderStorage } from './blob-order-storage.mjs';
 import { readBagBackup, writeBagBackup } from './bag-backup.mjs';
 import { purgeDeliveredArtwork, reserveOrderArtworkFolder } from './order-retention.mjs';
 import { buildOrderReceipt, orderNumber } from './order-receipt.mjs';
-import { gmailTransport, sendOrderConfirmation } from './order-confirmation-email.mjs';
+import { gmailTransport, resendTransport, sendOrderConfirmation } from './order-confirmation-email.mjs';
 import { saveFulfillmentSheet } from './fulfillment-sheet.mjs';
 
 const key = process.env.STRIPE_SECRET_KEY;
 const secret = process.env.STRIPE_WEBHOOK_SECRET;
 const live = /^(sk|rk)_live_/.test(key ?? '');
 const gmailPassword = process.env.PAWLAROID_GMAIL_APP_PASSWORD;
-const confirmationTransport = live && gmailPassword?.trim() ? gmailTransport(gmailPassword) : null;
+const resendKey = process.env.PAWLAROID_RESEND_API_KEY?.trim();
+const fulfillmentTransport = live && gmailPassword?.trim() ? gmailTransport(gmailPassword) : null;
+const confirmationTransport = live && resendKey ? resendTransport(resendKey) : fulfillmentTransport;
 const orderDirectory = process.env.PAWLAROID_ORDER_DIR;
 const automaticTax = process.env.STRIPE_AUTOMATIC_TAX;
 const paymentMethodConfiguration = process.env.STRIPE_PAYMENT_METHOD_CONFIGURATION;
@@ -204,7 +206,7 @@ async function prepareOrder(request, policyVersion) {
   }
   const order = {
     id, currency, livemode: live, checkoutMode: mode, subtotal, shipping,
-    ...(confirmationTransport ? { notifyFulfillment: true } : {}),
+    ...(fulfillmentTransport ? { notifyFulfillment: true } : {}),
     ...(key ? { artworkAttempt: input.attempt, items } : { items: await archiveArtwork(storage, id, input.attempt, items) }),
     policyAcknowledgment: { version: policyVersion, acceptedAt: new Date().toISOString() },
   };
@@ -358,7 +360,8 @@ async function settleSession(session, paidAt) {
   if (confirmationTransport && session.metadata?.pawlaroid_customer_confirmation === '1') {
     const sent = await sendOrderConfirmation(storage, confirmationTransport, id,
       buildOrderReceipt(order, payment, session), receiptUrl(id, session.id), archive?.items ?? order.items,
-      order.notifyFulfillment && artworkReady ? archive.folder ?? id : null);
+      fulfillmentTransport && order.notifyFulfillment && artworkReady ? archive.folder ?? id : null,
+      fulfillmentTransport);
     if (!sent) return;
   }
   if (order.artworkAttempt) await storage.remove([pendingPrefix + id]);

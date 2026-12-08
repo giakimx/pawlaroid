@@ -72,24 +72,26 @@ test('fulfillment email shares the order summary and retries independently of th
   const directory = await mkdtemp(join(tmpdir(), 'pawlaroid-fulfillment-email-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const storage = filesystemOrderStorage(directory);
-  const messages = [];
-  const transport = {
+  const customer = [];
+  const owner = [];
+  const customerTransport = { async sendMail(message) { customer.push(message); } };
+  const fulfillmentTransport = {
     async sendMail(message) {
-      messages.push(message);
-      if (message.to.address === 'hey.pawlaroid@gmail.com' && messages.filter(entry => entry.to.address === message.to.address).length === 1) {
+      owner.push(message);
+      if (owner.length === 1) {
         throw Object.assign(new Error('Temporary rejection'), { responseCode: 451, code: 'EMESSAGE' });
       }
     },
   };
-  const deliver = () => sendOrderConfirmation(storage, transport, id, receipt, receiptUrl, [], receipt.number);
+  const deliver = () => sendOrderConfirmation(storage, customerTransport, id, receipt, receiptUrl, [], receipt.number, fulfillmentTransport);
   await assert.rejects(deliver, /fulfillment-notification.*EMESSAGE/);
   assert.equal(await deliver(), true);
   assert.equal(await deliver(), true);
 
-  const customer = messages.filter(message => message.to.address === 'customer@example.com');
-  const owner = messages.filter(message => message.to.address === 'hey.pawlaroid@gmail.com');
   assert.equal(customer.length, 1);
   assert.equal(owner.length, 2);
+  assert.equal(customer[0].to.address, 'customer@example.com');
+  assert.equal(owner[1].to.address, 'hey.pawlaroid@gmail.com');
   assert.notEqual(customer[0].messageId, owner[1].messageId);
   assert.equal(owner[0].messageId, owner[1].messageId);
   assert.doesNotMatch(customer[0].html, /dashboard\.stripe\.com|manage-blobs/);

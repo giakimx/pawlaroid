@@ -63,7 +63,9 @@ To enable Gmail sending, sign into `hey.pawlaroid@gmail.com`, enable 2-Step Veri
 
 New orders also email `hey.pawlaroid@gmail.com` once payment is confirmed and the fulfillment sheet is saved. The email includes the order summary and thumbnails, the artwork folder name, and buttons for Stripe payments and Vercel Blob.
 
-The private `checkout/live/customer-confirmation/` and `checkout/live/fulfillment-notification/` records track customer and fulfillment deliveries independently. Stripe retries and the pending artwork job retry explicit SMTP rejections. If the mail connection fails after Gmail may have accepted the message, the claim stays in place to prevent a duplicate. For a claim without a matching sent record, check Gmail’s Sent folder using the order number before clearing the claim to permit the next scheduled retry.
+To send customer confirmations through Resend, [verify the `pawlaroid.co` sending domain](https://resend.com/docs/dashboard/domains/introduction), create a sending API key for that domain, and save it as the sensitive Production variable `PAWLAROID_RESEND_API_KEY` in Vercel. After deployment, confirmations come from `orders@pawlaroid.co` and replies go to `hey.pawlaroid@gmail.com`. Keep the Gmail app password configured for the fulfillment email. Customer confirmations continue through Gmail on deployments without a Resend key.
+
+The private `checkout/live/customer-confirmation/` and `checkout/live/fulfillment-notification/` records track customer and fulfillment deliveries independently. Stripe retries and the pending artwork job retry explicit SMTP rejections. If the mail connection fails after the provider may have accepted the message, the claim stays in place to prevent a duplicate. For a claim without a matching sent record, check Resend’s email logs or Gmail’s Sent folder using the order number before clearing the claim to permit the next scheduled retry.
 
 To try the archive without Stripe locally, start the Node app with `PAWLAROID_ORDER_DIR="$PWD/orders" npm start`, upload a new photo, and place a simulated order. Demo records are marked `checkoutMode: "demo"` and have no payment record.
 
