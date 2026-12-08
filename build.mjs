@@ -6,7 +6,7 @@ import { loadPolicyContent } from './legal/render.mjs';
 const output = new URL('./dist/', import.meta.url);
 const destination = path => new URL(path, output);
 const source = path => new URL(path, import.meta.url);
-const storefront = process.env.PAWLAROID_BUILD_MODE === 'storefront';
+const storefront = process.env.VERCEL_ENV === 'production' || process.env.PAWLAROID_BUILD_MODE === 'storefront';
 
 await rm(output, { recursive: true, force: true });
 await mkdir(destination('src/vendor/'), { recursive: true });

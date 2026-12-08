@@ -23,7 +23,7 @@ From this project folder, sign in with `vercel login` and link the folder to the
 
 The static demo has no pricing, cart, or checkout. The local Node app retains the storefront workflow. Its Stripe server expects a private persistent filesystem.
 
-Set `PAWLAROID_BUILD_MODE=storefront` to publish pricing, the bag, and the policy pages. Vercel serves the storefront from `dist` and routes checkout and storefront configuration requests to `api/checkout.js`. The storefront uses simulated checkout until Stripe is configured for that deployment.
+Vercel production builds always include pricing, the bag, and the policy pages. For other builds, set `PAWLAROID_BUILD_MODE=storefront` to include them. Vercel serves the storefront from `dist` and routes checkout and storefront configuration requests to `api/checkout.js`. The storefront uses simulated checkout until Stripe is configured for that deployment.
 
 ## Stripe Checkout
 
@@ -42,7 +42,7 @@ Subscribe `/api/checkout/webhook` to `checkout.session.completed` and `checkout.
 
 The cart shows the merchandise subtotal and leaves shipping and tax to checkout. The server sets U.S. shipping to $5.99 for merchandise subtotals of $100 or less and to $0 above $100. Stripe Checkout displays the calculated rate before payment.
 
-Saving a tee starts a private temporary upload of the three files on Vercel. Stripe Checkout validates the files and creates a session. A confirmed payment archives the original file byte for byte, the processed print PNG, and the front tee mockup. The order folder holds `line-01-original.<ext>`, `line-01-print.png`, and `line-01-preview.png` for the first design, with a numbered set for each additional design. The adjacent `.artwork.json` maps the archived files to each line. The `.order.json` stores order details and the policy acknowledgment. Older orders include archive paths directly in `.order.json`. Print PNGs include the Polaroid frame and are sized for 300 DPI within the configured 4 × 4 inch envelope. The 800 × 800 mockup is for reference. A small original can still limit print detail.
+Acknowledging the policies in the bag starts a private temporary upload of the three files on Vercel. Stripe Checkout validates the files and creates a session. A confirmed payment archives the original file byte for byte, the processed print PNG, and the front tee mockup. The order folder holds `line-01-original.<ext>`, `line-01-print.png`, and `line-01-preview.png` for the first design, with a numbered set for each additional design. The adjacent `.artwork.json` maps the archived files to each line. The `.order.json` stores order details and the policy acknowledgment. Older orders include archive paths directly in `.order.json`. Print PNGs include the Polaroid frame and are sized for 300 DPI within the configured 4 × 4 inch envelope. The 800 × 800 mockup is for reference. A small original can still limit print detail.
 
 For manual fulfillment, match the order ID to its `.payment.json` and send the corresponding print PNG and variant details to the supplier. Use the Stripe session for shipping details. A stored order record alone does not indicate payment. Original uploads can contain location or other photo metadata, so keep them private unless the supplier specifically needs the original. Older cart designs need the original photo uploaded again because the editor did not always keep it.
 

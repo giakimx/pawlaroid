@@ -33,7 +33,7 @@ Your original photo and customization draft may be stored locally in your browse
 
 If browser storage cannot save your bag, we keep a private backup of its photos and designs for up to two days so you can recover it in the same browser.
 
-When you save a design to your bag, we temporarily upload its original photo, print artwork, and tee preview to private storage to prepare checkout. Temporary uploads are scheduled to expire after two days. If you open payment, we keep the files longer to complete checkout and handle any pending payment.
+When you acknowledge the policies in your bag, we temporarily upload its original photo, print artwork, and tee preview to private storage to prepare checkout. Temporary uploads are scheduled to expire after two days. If you open payment, we keep the files longer to complete checkout and handle any pending payment.
 
 Once payment is confirmed, we keep those three files privately for production and support. We schedule their deletion 60 days after confirmed delivery. We may keep them longer for an open support case, a reprint, or a legal obligation. This schedule applies to Pawlaroid’s order artwork storage. Order and payment records follow a separate retention schedule.
 
