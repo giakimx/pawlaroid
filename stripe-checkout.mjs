@@ -7,12 +7,15 @@ import { archiveArtwork, artworkReference, attemptPattern, filesystemOrderStorag
 import { blobOrderStorage } from './blob-order-storage.mjs';
 import { readBagBackup, writeBagBackup } from './bag-backup.mjs';
 import { purgeDeliveredArtwork } from './order-retention.mjs';
+import { orderNumber, receiptCustomer } from './order-receipt.mjs';
 
 const key = process.env.STRIPE_SECRET_KEY;
 const secret = process.env.STRIPE_WEBHOOK_SECRET;
 const live = /^(sk|rk)_live_/.test(key ?? '');
 const orderDirectory = process.env.PAWLAROID_ORDER_DIR;
 const automaticTax = process.env.STRIPE_AUTOMATIC_TAX;
+const paymentMethodConfiguration = process.env.STRIPE_PAYMENT_METHOD_CONFIGURATION;
+const checkoutSchema = 'receipt-v1';
 const hosted = process.env.VERCEL === '1';
 const blobToken = process.env.BLOB_READ_WRITE_TOKEN;
 const previewUrl = hosted && process.env.VERCEL_ENV !== 'production' && process.env.VERCEL_URL;
@@ -212,8 +215,11 @@ async function createSession(request, policyVersion) {
     const path = '/' + previous.id;
     let session = await stripe(path);
     if (session.status === 'open') {
-      if (session.allow_promotion_codes === true) return { url: session.url, id };
-      // Stripe only lets us enable promotion codes when the session is created.
+      if (session.allow_promotion_codes === true && session.metadata?.pawlaroid_checkout_schema === checkoutSchema &&
+          (!paymentMethodConfiguration || session.payment_method_configuration_details?.id === paymentMethodConfiguration)) {
+        return { url: session.url, id };
+      }
+      // Stripe sets promo codes and contact fields when a session is created.
       // Close the old checkout before the browser retries with a new attempt.
       try {
         session = await stripe(path + '/expire', { method: 'POST' });
@@ -222,7 +228,7 @@ async function createSession(request, policyVersion) {
         if (session.status === 'open') throw error;
       }
     }
-    if (session.status === 'complete') return { url: origin + '/order/success?order=' + id, id };
+    if (session.status === 'complete') return { url: receiptUrl(id, session.id), id };
     return { expired: true };
   }
 
@@ -237,18 +243,29 @@ async function createSession(request, policyVersion) {
   const params = new URLSearchParams({
     mode: 'payment',
     allow_promotion_codes: 'true',
-    success_url: origin + '/order/success?order=' + id,
+    success_url: receiptUrl(id, '{CHECKOUT_SESSION_ID}'),
     cancel_url: origin + '/cart',
     client_reference_id: id,
+    'metadata[pawlaroid_checkout_schema]': checkoutSchema,
     'payment_intent_data[metadata][pawlaroid_order]': id,
     'automatic_tax[enabled]': automaticTax,
     'adaptive_pricing[enabled]': 'false',
     'shipping_address_collection[allowed_countries][]': product.shipping.country,
     'shipping_options[0][shipping_rate_data][type]': 'fixed_amount',
-    'shipping_options[0][shipping_rate_data][display_name]': shipping === 0 ? 'Free U.S. shipping over $100' : 'U.S. shipping',
+    'shipping_options[0][shipping_rate_data][display_name]': shipping === 0 ? 'Free U.S. shipping over $100' : 'U.S. ground shipping',
     'shipping_options[0][shipping_rate_data][fixed_amount][amount]': String(shipping),
     'shipping_options[0][shipping_rate_data][fixed_amount][currency]': currency,
     'shipping_options[0][shipping_rate_data][tax_behavior]': 'exclusive',
+    'phone_number_collection[enabled]': 'true',
+  });
+  if (paymentMethodConfiguration) params.set('payment_method_configuration', paymentMethodConfiguration);
+  [['first_name', 'First name'], ['last_name', 'Last name']].forEach(([key, label], index) => {
+    const field = `custom_fields[${index}]`;
+    params.set(field + '[key]', key);
+    params.set(field + '[label][type]', 'custom');
+    params.set(field + '[label][custom]', label);
+    params.set(field + '[type]', 'text');
+    params.set(field + '[optional]', 'false');
   });
   items.forEach((item, index) => {
     const field = 'line_items[' + index + ']';
@@ -263,6 +280,10 @@ async function createSession(request, policyVersion) {
   });
   await saveRecord(id, 'session', { id: session.id });
   return { url: session.url, id };
+}
+
+function receiptUrl(id, sessionId) {
+  return `${origin}/order/success?order=${id}&session_id=${sessionId}`;
 }
 
 function verifiedEvent(raw, header = '') {
@@ -303,26 +324,64 @@ async function settleSession(session, paidAt) {
   // A signed webhook can recover the session if Stripe created it but the API response was lost.
   if (!savedSession) await saveRecord(id, 'session', { id: session.id });
   if (!checkoutSettled(session)) return;
-  const previousPayment = await readRecord(id, 'payment');
-  const batchUnits = previousPayment
-    ? previousPayment.batchUnits
+  let payment = await readRecord(id, 'payment');
+  const batchUnits = payment
+    ? payment.batchUnits
     : order.items.reduce((sum, item) => sum + item.quantity, 0);
-  if (!previousPayment) {
+  if (!payment) {
     if (order.artworkAttempt && !(await readRecord(id, 'artwork'))) {
       const items = await archiveArtwork(storage, id, order.artworkAttempt, order.items);
       await saveRecord(id, 'artwork', { items });
     }
-    await saveRecord(id, 'payment', {
+    payment = {
       stripeSession: session.id,
       paymentIntent: session.payment_intent,
       paidAt,
       total: session.amount_total,
       currency: session.currency,
       batchUnits,
-    });
+      orderNumber: orderNumber(paidAt, session.customer_details?.email ?? session.customer_email),
+    };
+    if (!await saveRecord(id, 'payment', payment)) payment = await readRecord(id, 'payment');
   }
+  if (payment.orderNumber) await storage.writeOnce(`order-numbers/${payment.orderNumber}/${id}`, `checkout/${mode}/${id}/`);
   if (batchUnits) await storage.writeOnce(`${batchPrefix}${id}-${batchUnits}`, 'paid');
   if (order.artworkAttempt) await storage.remove([pendingPrefix + id]);
+}
+
+async function sendReceipt(request, response, url) {
+  const id = url.searchParams.get('order');
+  const sessionId = request.headers.authorization?.match(/^Bearer (cs_(?:test|live)_[A-Za-z0-9]+)$/)?.[1];
+  if (!sessionId || !orderIdPattern.test(id ?? '') || (await readRecord(id, 'session'))?.id !== sessionId) {
+    throw new CheckoutError(404, 'Order receipt could not be found.');
+  }
+  const payment = await readRecord(id, 'payment');
+  if (!payment) return json(response, 200, { paid: false });
+  const order = await readRecord(id, 'order');
+  if (!order) throw new CheckoutError(404, 'Order receipt could not be found.');
+
+  const line = url.searchParams.get('preview');
+  if (line !== null) {
+    const artwork = order.artworkAttempt ? await readRecord(id, 'artwork') : order;
+    const path = /^\d+$/.test(line) && artwork?.items[Number(line)]?.preview?.path;
+    const image = path && await storage.read(path, maxArtworkBytes('preview'));
+    if (!image) throw new CheckoutError(404, 'Order preview could not be found.');
+    response.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    return response.end(image);
+  }
+
+  const session = await stripe('/' + sessionId);
+  const customer = receiptCustomer(session);
+  return json(response, 200, { paid: true, receipt: {
+    number: payment.orderNumber ?? orderNumber(payment.paidAt, customer.email),
+    customer,
+    items: order.items.map(({ size, orientation, quantity, color, unitPrice }) => ({ size, orientation, quantity, color, unitPrice })),
+    subtotal: order.subtotal,
+    discount: session.total_details?.amount_discount ?? 0,
+    shipping: session.total_details?.amount_shipping ?? order.shipping ?? 0,
+    tax: session.automatic_tax?.enabled ? session.total_details?.amount_tax ?? 0 : null,
+    total: payment.total,
+  } });
 }
 
 async function maintainPendingArtwork() {
@@ -412,6 +471,9 @@ export async function checkoutRequest(request, response, url, policyVersion) {
       }
       const payment = await readRecord(id, 'payment');
       return json(response, 200, { paid: Boolean(payment) });
+    }
+    if (request.method === 'GET' && url.pathname === '/api/checkout/receipt') {
+      return await sendReceipt(request, response, url);
     }
     throw new CheckoutError(404, 'Checkout endpoint could not be found.');
   } catch (error) {

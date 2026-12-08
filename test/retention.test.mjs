@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import test from 'node:test';
 import { filesystemOrderStorage, stageArtwork } from '../order-artwork.mjs';
 import { orderArtworkPaths, purgeDeliveredArtwork, readOrderRecord, recordArtworkRetention } from '../order-retention.mjs';
+import { orderNumber } from '../order-receipt.mjs';
 import { product } from '../src/config.js';
 import { frameFor } from '../src/image.js';
 
@@ -49,7 +50,9 @@ test('artwork stays temporary through unpaid checkout, then expires 60 days afte
     preview: await stageArtwork(storage, attempt, 'preview', pngHeaderFixture(800, 800)),
   };
   const stripeSession = { id: 'cs_test_fixture', url: 'https://checkout.stripe.com/fixture', livemode: false,
-    status: 'open', allow_promotion_codes: true };
+    status: 'open', allow_promotion_codes: true, customer_details: { email: 'gig@example.com', phone: '+15555550123' },
+    custom_fields: [{ key: 'first_name', text: { value: 'Sample' } }, { key: 'last_name', text: { value: 'Customer' } }],
+    total_details: { amount_discount: 300, amount_shipping: 599, amount_tax: 0 }, automatic_tax: { enabled: false } };
   const stripeEndpoint = 'https://api.stripe.com/v1/checkout/sessions';
   const sessionEndpoint = stripeEndpoint + '/' + stripeSession.id;
   let completesDuringExpiry = false;
@@ -61,20 +64,33 @@ test('artwork stays temporary through unpaid checkout, then expires 60 days afte
     }
     assert.equal(url, stripeEndpoint);
     assert.equal(body.get('allow_promotion_codes'), 'true');
+    assert.equal(body.get('phone_number_collection[enabled]'), 'true');
+    assert.equal(body.get('custom_fields[0][key]'), 'first_name');
+    assert.equal(body.get('custom_fields[1][key]'), 'last_name');
+    assert.equal(body.get('custom_fields[1][optional]'), 'false');
+    assert.match(body.get('success_url'), /&session_id=\{CHECKOUT_SESSION_ID\}$/);
+    stripeSession.metadata = { pawlaroid_checkout_schema: body.get('metadata[pawlaroid_checkout_schema]') };
     stripeSession.client_reference_id = body.get('client_reference_id');
     return Response.json(stripeSession);
   });
 
-  async function post(action, data, headers = {}) {
-    const request = Readable.from([Buffer.from(JSON.stringify(data))]);
-    request.method = 'POST';
+  async function call(action, { data, method, headers = {} }) {
+    const request = Readable.from(data ? [Buffer.from(JSON.stringify(data))] : []);
+    request.method = method;
     request.headers = { origin, 'content-type': 'application/json', ...headers };
     request.socket = { remoteAddress: '127.0.0.1' };
     const response = {
-      writeHead(status) { this.status = status; },
-      end(result) { this.result = JSON.parse(result); },
+      writeHead(status, headers) { this.status = status; this.headers = headers; },
+      end(result) { this.result = headersAreJSON(this.headers) ? JSON.parse(result) : result; },
     };
     await checkoutRequest(request, response, new URL('/api/checkout/' + action, origin), version);
+    return response;
+  }
+  function headersAreJSON(headers) {
+    return headers['Content-Type'].startsWith('application/json');
+  }
+  async function post(action, data, headers) {
+    const response = await call(action, { data, method: 'POST', headers });
     assert.equal(response.status, 200, JSON.stringify(response.result));
     return response.result;
   }
@@ -98,6 +114,21 @@ test('artwork stays temporary through unpaid checkout, then expires 60 days afte
   assert.equal((await orderArtworkPaths(storage, id)).length, 3);
   assert.equal((await readOrderRecord(storage, id, 'artwork')).items[0].print.dpi, 300);
   assert.equal((await readOrderRecord(storage, id, 'payment')).total, session.amount_total);
+  assert.equal(orderNumber('2026-12-08T21:19:00Z', 'gigioxxi@example.com'), '2612081619-gig');
+  const authorization = { authorization: 'Bearer ' + session.id };
+  const receiptRoute = 'receipt?order=' + id;
+  assert.equal((await call(receiptRoute, { method: 'GET' })).status, 404);
+  assert.equal((await call(receiptRoute, { method: 'GET', headers: { authorization: 'Bearer cs_test_wrong' } })).status, 404);
+  const receipt = await call(receiptRoute, { method: 'GET', headers: authorization });
+  assert.equal(receipt.result.receipt.customer.name, 'Sample Customer');
+  assert.equal(receipt.result.receipt.discount, 300);
+  const reference = receipt.result.receipt.number;
+  assert.match(reference, /^\d{10}-gig$/);
+  assert.deepEqual(await storage.listNames(`order-numbers/${reference}/`), [id]);
+  const preview = await call(receiptRoute + '&preview=0', { method: 'GET', headers: authorization });
+  assert.equal(preview.headers['Content-Type'], 'image/png');
+  assert.deepEqual(preview.result, pngHeaderFixture(800, 800));
+  assert.equal((await call(receiptRoute + '&preview=0', { method: 'GET' })).status, 404);
 
   const now = Date.now();
   const period = 60 * 86_400_000;
@@ -129,5 +160,5 @@ test('artwork stays temporary through unpaid checkout, then expires 60 days afte
   assert.equal(stripeSession.status, 'expired');
   stripeSession.status = 'open';
   completesDuringExpiry = true;
-  assert.deepEqual(await post('session', retryBody), { id, url: origin + '/order/success?order=' + id });
+  assert.deepEqual(await post('session', retryBody), { id, url: origin + '/order/success?order=' + id + '&session_id=' + stripeSession.id });
 });

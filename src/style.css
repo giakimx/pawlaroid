@@ -339,6 +339,33 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
 .line-total { font-size: 14px; }
 .summary { border: 1px solid var(--line); background: var(--paper); padding: 24px; }
 .summary .button { width: 100%; margin-top: 10px; }
+.receipt-page { max-width: 1200px; }
+.receipt-heading { text-align: center; margin-bottom: clamp(28px, 5vw, 52px); }
+.receipt-heading h1 { font-size: clamp(36px, 5.4vw, 66px); }
+.receipt-heading p { margin: 12px 0 0; font-size: clamp(16px, 2vw, 21px); }
+.receipt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+.receipt-panel { background: #f2f2f2; border: 1px solid var(--ink); }
+.receipt-panel h2 { font-size: clamp(24px, 3vw, 31px); font-weight: 700; margin: 0; padding: 20px 20px 0; }
+.receipt-items { margin: 0; padding: 0; list-style: none; }
+.receipt-items li { display: grid; grid-template-columns: clamp(58px, 8.2vw, 118px) minmax(0, 1fr) auto; gap: clamp(10px, 1.5vw, 20px); padding: 20px; align-items: start; border-bottom: 1px dashed var(--ink); }
+.receipt-items img { width: 100%; height: auto; background: var(--paper); }
+.receipt-items h3 { font-size: clamp(15px, 1.8vw, 22px); margin: 0 0 6px; }
+.receipt-items p { margin: 4px 0; color: var(--muted); font-size: 13px; }
+.receipt-items li > strong { font-size: 13px; }
+.receipt-totals { margin: 0; padding: 18px 0 0; }
+.receipt-totals div { display: flex; justify-content: space-between; gap: 16px; padding: 3px 20px; }
+.receipt-totals dd, .receipt-contact dd { margin: 0; overflow-wrap: anywhere; }
+.receipt-totals .receipt-total { border-top: 1px dashed var(--ink); margin-top: 16px; padding-block: 25px; font-weight: 700; }
+.receipt-contact { margin: 18px 20px 28px; }
+.receipt-contact div { display: grid; grid-template-columns: minmax(70px, 21%) 1fr; gap: 10px; margin: 5px 0; }
+.receipt-contact dt { font-weight: 700; }
+.receipt-customer .receipt-panel p { margin: 0 20px 24px; line-height: 1.5; overflow-wrap: anywhere; }
+.receipt-customer > .button { display: flex; width: fit-content; margin: 18px 0 0 auto; }
+@media (max-width: 720px) {
+  .receipt-grid { grid-template-columns: minmax(0, 1fr); }
+  .receipt-items li { padding: 15px; }
+  .receipt-customer > .button { width: 100%; justify-content: center; }
+}
 .checkout-status { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; }
 .checkout-status:empty { margin: 0; }
 .checkout-spinner {

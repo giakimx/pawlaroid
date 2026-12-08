@@ -211,10 +211,23 @@ async function checkStripeOrder() {
   const id = paymentReference();
   if (!id || !/^[a-f0-9]{64}$/.test(id)) return;
   try {
-    const response = await fetch('/api/checkout/status?order=' + id);
+    const session = route().searchParams.get('session_id');
+    const endpoint = '/api/checkout/' + (session ? 'receipt' : 'status') + '?order=' + id;
+    const options = session ? { headers: { Authorization: 'Bearer ' + session } } : {};
+    const response = await fetch(endpoint, options);
     if (!response.ok) throw new Error('Order status unavailable');
-    const { paid } = await response.json();
-    stripeOrder = { id, paid };
+    const { paid, receipt } = await response.json();
+    stripeOrder = { id, paid, receipt };
+    if (receipt) {
+      if (route().pathname === '/order/success' && paymentReference() === id) render();
+      receipt.previews = await mapCheckoutLines(receipt.items, async (_item, index) => {
+        try {
+          const preview = await fetch(`${endpoint}&preview=${index}`, options);
+          if (preview.ok && preview.headers.get('Content-Type') === 'image/png') return await preview.blob();
+        } catch {}
+        return null;
+      });
+    }
     const pending = JSON.parse(sessionStorage.getItem('pawlaroid-checkout-lines') ?? 'null');
     if (paid && pending?.order === id) {
       const acceptedLines = new Set(pending.lines);
@@ -579,9 +592,52 @@ function checkout() {
   </main>`;
 }
 
+function receiptText(value) {
+  return String(value ?? '').replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[character]);
+}
+
+function receiptView({ number, items, customer, subtotal, shipping, discount, tax, total, previews }) {
+  return `<main id="main" tabindex="-1" class="shell receipt-page">
+    <header class="receipt-heading"><h1>${total === 0 ? 'Order confirmed!' : 'Payment received!'}</h1>
+      <p>Order number <strong>#${receiptText(number)}</strong></p></header>
+    <div class="receipt-grid">
+      <section class="receipt-panel" aria-labelledby="receipt-summary"><h2 id="receipt-summary">Order summary</h2>
+        <ul class="receipt-items">${items.map((item, index) => {
+          const preview = previews?.[index];
+          const source = preview ? URL.createObjectURL(preview) : blankShirt;
+          if (preview) urls.push(source);
+          return `<li><img src="${source}" alt="${preview ? 'Your customized tee' : 'White tee'}" width="120" height="120">
+            <div><h3>${product.name}</h3><p>${receiptText(item.color)} · Size ${receiptText(item.size)} · ${item.orientation === 'vertical' ? 'Vertical' : 'Horizontal'}</p>
+            <p>${money(item.unitPrice)}/ea${item.quantity > 1 ? ` · Qty ${receiptText(item.quantity)}` : ''}</p></div>
+            <strong>${money(item.unitPrice * item.quantity)}</strong></li>`;
+        }).join('')}</ul>
+        <dl class="receipt-totals">
+          <div><dt>Subtotal</dt><dd>${money(subtotal)}</dd></div>
+          ${discount > 0 ? `<div><dt>Discount</dt><dd>−${money(discount)}</dd></div>` : ''}
+          <div><dt>Shipping</dt><dd>${shipping === 0 ? 'Free' : money(shipping)}</dd></div>
+          <div><dt>Tax</dt><dd>${tax === null ? 'Included' : money(tax)}</dd></div>
+          <div class="receipt-total"><dt>Order total</dt><dd>${money(total)}</dd></div>
+        </dl>
+      </section>
+      <div class="receipt-customer">
+        <section class="receipt-panel" aria-labelledby="receipt-customer"><h2 id="receipt-customer">Customer</h2>
+          <dl class="receipt-contact">${[['Name', customer.name], ['Address', customer.address], ['Email', customer.email], ['Phone', customer.phone]]
+            .filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${receiptText(value)}</dd></div>`).join('')}</dl>
+          <p>We’ll process your order within one business day and email you when it ships.</p>
+          <p>Please allow at least two weeks for personalization and delivery. If you have any questions, email <a href="mailto:hey.pawlaroid@gmail.com">hey.pawlaroid@gmail.com</a>.</p>
+        </section>
+        ${link('Back to Pawlaroid', '/', 'button primary', 'data-restart')}
+      </div>
+    </div>
+  </main>`;
+}
+
 function success() {
   if (paymentReference()) {
     const order = stripeOrder?.id === paymentReference() ? stripeOrder : null;
+    if (order?.receipt) return receiptView(order.receipt);
     return `<main id="main" tabindex="-1" class="shell narrow">
       <h1>${order?.paid ? 'Payment received' : order?.error ? 'Order status unavailable' : 'Confirming your payment'}</h1>
       <p>${order?.paid ? 'Your Pawlaroid order reference is <strong>' + order.id.match(/.{1,16}/g).join('<wbr>') + '</strong>.'
@@ -1257,7 +1313,12 @@ const reloadedEditor = route().pathname === '/create' && performance.getEntriesB
 if (reloadedEditor) restartDesign(createUrl(1, null), true);
 else render();
 if (route().pathname === '/order/success' && paymentReference()) {
-  checkStripeOrder().then(() => {
-    if (route().pathname === '/order/success') render();
-  });
+  const id = paymentReference();
+  const stillOnReceipt = () => route().pathname === '/order/success' && paymentReference() === id;
+  for (let retry = 0; retry < 4 && stillOnReceipt(); retry++) {
+    await checkStripeOrder();
+    if (stillOnReceipt()) render();
+    if (stripeOrder?.paid || stripeOrder?.error) break;
+    if (retry < 3) await new Promise(resolve => setTimeout(resolve, 1500));
+  }
 }

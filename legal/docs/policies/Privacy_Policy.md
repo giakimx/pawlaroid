@@ -15,7 +15,7 @@ Your memories belong to you. This policy explains how Pawlaroid collects, uses, 
 
 Depending on how you use our website, we may collect:
 
-- **Contact and delivery information:** your name, email address, shipping address and any other contact details needed to fulfill your order.
+- **Contact and delivery information:** your name, email address, phone number and shipping address.
 - **Customization information:** your uploaded photo, chosen crop and orientation, garment size and print-ready artwork.
 - **Order information:** order number, products, quantities, payment status, transaction reference and shipping details.
 - **Support information:** messages and attachments you send when requesting assistance.

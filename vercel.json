@@ -7,6 +7,10 @@
   "git": { "deploymentEnabled": false },
   "functions": { "api/checkout.js": { "includeFiles": "legal/docs/policies/*.md" } },
   "crons": [{ "path": "/api/checkout/artwork-retention", "schedule": "0 9 * * *" }],
+  "headers": [{ "source": "/order/success", "headers": [
+    { "key": "Referrer-Policy", "value": "no-referrer" },
+    { "key": "Cache-Control", "value": "private, no-store" }
+  ] }],
   "redirects": [
     { "source": "/:path*", "has": [{ "type": "host", "value": "www.pawlaroid.co" }], "destination": "https://pawlaroid.co/:path*", "permanent": true }
   ],

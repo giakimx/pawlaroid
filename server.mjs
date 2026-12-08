@@ -39,6 +39,7 @@ createServer(async (request, response) => {
     response.writeHead(404).end();
     return;
   }
-  response.writeHead(200, { 'Content-Type': types[extension] });
+  const receiptHeaders = pathname === '/order/success' ? { 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'private, no-store' } : {};
+  response.writeHead(200, { 'Content-Type': types[extension], ...receiptHeaders });
   createReadStream(file).pipe(response);
 }).listen(port, process.env.PAWLAROID_BIND_HOST || '127.0.0.1', () => console.log(`Pawlaroid • port ${port}`));

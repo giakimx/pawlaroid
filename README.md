@@ -36,6 +36,7 @@ Start with a Stripe test key. Set these values through the host's secret configu
 | `PAWLAROID_PUBLIC_URL` | Storefront origin, such as `http://127.0.0.1:4173` in test mode, or the public HTTPS storefront URL in live mode |
 | `PAWLAROID_ORDER_DIR` | Private, persistent directory for artwork and order records outside any web root |
 | `STRIPE_AUTOMATIC_TAX` | `true` to use configured Stripe Tax or `false` according to the approved tax setup |
+| `STRIPE_PAYMENT_METHOD_CONFIGURATION` | Pawlaroid’s Stripe payment method configuration ID for guest checkout, with Link turned off. Set the corresponding test or live ID for each environment. |
 | `PAWLAROID_BIND_HOST` | Optional listen address for the deployment environment. Defaults to loopback. |
 
 Subscribe `/api/checkout/webhook` to `checkout.session.completed` and `checkout.session.async_payment_succeeded`. For local test mode, forward those events with Stripe CLI and use the signing secret it displays. Complete a test checkout and confirm that the customer return shows payment received and all three private records share the same order ID.
@@ -45,6 +46,8 @@ The cart shows the merchandise subtotal and leaves shipping and tax to checkout.
 Acknowledging the policies in the bag starts a private temporary upload of the three files on Vercel. Stripe Checkout validates the files and creates a session. A confirmed payment archives the original file byte for byte, the processed print PNG, and the front tee mockup. The order folder holds `line-01-original.<ext>`, `line-01-print.png`, and `line-01-preview.png` for the first design, with a numbered set for each additional design. The adjacent `.artwork.json` maps the archived files to each line. The `.order.json` stores order details and the policy acknowledgment. Older orders include archive paths directly in `.order.json`. Print PNGs include the Polaroid frame and are sized for 300 DPI within the configured 4 × 4 inch envelope. The 800 × 800 mockup is for reference. A small original can still limit print detail.
 
 For manual fulfillment, match the order ID to its `.payment.json` and send the corresponding print PNG and variant details to the supplier. Use the Stripe session for shipping details. A stored order record alone does not indicate payment. Original uploads can contain location or other photo metadata, so keep them private unless the supplier specifically needs the original. Older cart designs need the original photo uploaded again because the editor did not always keep it.
+
+The customer receipt shows an order number based on the confirmed payment minute in Detroit time and the first three letters of the customer’s email address. To find those files in Blob, open `checkout/live/order-numbers/<order number>/`. Each file in that folder is named with an internal order ID and contains the matching artwork folder path. The separate internal IDs keep orders distinct even if the display numbers match. The receipt fetches contact details from Stripe and requires the original Checkout Session credential to read those details or the preview images.
 
 ### Storage and hosting
 
