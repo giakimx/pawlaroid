@@ -9,6 +9,7 @@ const blankShirt = frontMockup;
 const bag = '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4.5 8h15l1 13h-17l1-13Z"/><path d="M8.5 10V6a3.5 3.5 0 0 1 7 0v4"/></svg>';
 const photosIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h11a2 2 0 0 1 2 2v10"/><rect x="3" y="7" width="15" height="13" rx="2"/><circle cx="8" cy="11.5" r="1"/><path d="m4 18 4-4 3 2 3-4 4 4"/></svg>';
 const pencilIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4.5-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20Z"/></svg>';
+const zoomIcon = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5M8 10.5h5"/><path class="zoom-plus" d="M10.5 8v5"/></svg>';
 const backShirt = '/assets/mockups/white-tee-blank-back.webp';
 const chevron = '<span class="mockup-chevron" aria-hidden="true"></span>';
 const arrow = '<span aria-hidden="true">→</span>';
@@ -24,6 +25,8 @@ let urls = [];
 let queue = Promise.resolve();
 let acknowledgment = null;
 let preparedPreview;
+let preparedUploads;
+let checkoutAttempt;
 let frontMockupWarmed = false;
 const mobileLayout = window.matchMedia('(max-width: 720px)');
 const designDemo = document.querySelector('meta[name="pawlaroid-mode"]')?.content === 'design-demo';
@@ -59,7 +62,18 @@ async function checkoutJSON(url, options) {
   return result;
 }
 
-async function uploadCheckoutArtwork(attempt, kind, file) {
+async function requestArtworkTicket(attempt, kind, file, version) {
+  const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/heic': 'heic' }[file.type];
+  const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+  return checkoutJSON('/api/checkout/upload-token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Pawlaroid-Policy': version },
+    body: JSON.stringify({ attempt, kind, extension, digest, size: file.size }),
+  });
+}
+
+async function uploadCheckoutArtwork(attempt, kind, file, prepared) {
   if (!policyContent?.directArtworkUploads) {
     return checkoutJSON(`/api/checkout/artwork?attempt=${attempt}&kind=${kind}`, {
       method: 'PUT',
@@ -68,14 +82,8 @@ async function uploadCheckoutArtwork(attempt, kind, file) {
     });
   }
 
-  const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/heic': 'heic' }[file.type];
-  const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-  const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-  const { reference, ticket } = await checkoutJSON('/api/checkout/upload-token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Pawlaroid-Policy': acknowledgment.version },
-    body: JSON.stringify({ attempt, kind, extension, digest, size: file.size }),
-  });
+  const { reference, ticket } = (prepared && await prepared)
+    ?? await requestArtworkTicket(attempt, kind, file, acknowledgment.version);
   if (ticket) {
     const { put } = await import('/src/vendor/checkout-upload.js');
     await put(ticket.pathname, file, {
@@ -95,6 +103,34 @@ async function prepareTeePreviews(cart) {
   return previews;
 }
 
+function getCheckoutAttempt() {
+  if (checkoutAttempt) return checkoutAttempt;
+  try { checkoutAttempt = sessionStorage.getItem('pawlaroid-checkout-attempt'); } catch {}
+  checkoutAttempt ??= crypto.randomUUID();
+  return checkoutAttempt;
+}
+
+function warmCheckout(cart, version) {
+  if (!cart.length || cart.length > 10 || cart.some(item => !item.source?.original)) return;
+  if (preparedPreview?.cart !== cart) {
+    preparedPreview = { cart, images: prepareTeePreviews(cart).catch(() => null) };
+  }
+  if (!policyContent.directArtworkUploads) return;
+  const attempt = getCheckoutAttempt();
+  if (preparedUploads?.cart === cart && preparedUploads.attempt === attempt &&
+      Date.now() - preparedUploads.created < 8 * 60_000) return;
+  // Prepare signed upload URLs after acknowledgment. Photos transfer only after Checkout is clicked.
+  const images = preparedPreview.images;
+  const tickets = cart.map((item, index) => ({
+    original: requestArtworkTicket(attempt, 'original', item.source.original, version).catch(() => null),
+    print: requestArtworkTicket(attempt, 'print', item.artwork, version).catch(() => null),
+    preview: images.then(previews => previews
+      ? requestArtworkTicket(attempt, 'preview', previews[index], version) : null).catch(() => null),
+  }));
+  preparedUploads = { cart, attempt, tickets, created: Date.now() };
+  void import('/src/vendor/checkout-upload.js').catch(() => {});
+}
+
 async function submitOrderFiles(attempt, endpoint) {
   if (state.cart.length > 10) throw new Error('Checkout supports up to 10 different designs per order.');
   if (state.cart.some(item => !item.source?.original)) {
@@ -103,13 +139,19 @@ async function submitOrderFiles(attempt, endpoint) {
   const cart = state.cart;
   const thumbnails = (preparedPreview?.cart === cart && await preparedPreview.images)
     || await prepareTeePreviews(cart);
+  const tickets = preparedUploads?.cart === cart && preparedUploads.attempt === attempt &&
+    Date.now() - preparedUploads.created < 8 * 60_000 ? preparedUploads.tickets : [];
+  preparedUploads = null;
   const items = [];
   for (const [index, { size, orientation, quantity, source, artwork }] of cart.entries()) {
-    const [original, print, preview] = await Promise.all([
-      uploadCheckoutArtwork(attempt, 'original', source.original),
-      uploadCheckoutArtwork(attempt, 'print', artwork),
-      uploadCheckoutArtwork(attempt, 'preview', thumbnails[index]),
+    const uploads = await Promise.allSettled([
+      uploadCheckoutArtwork(attempt, 'original', source.original, tickets[index]?.original),
+      uploadCheckoutArtwork(attempt, 'print', artwork, tickets[index]?.print),
+      uploadCheckoutArtwork(attempt, 'preview', thumbnails[index], tickets[index]?.preview),
     ]);
+    const failure = uploads.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+    const [original, print, preview] = uploads.map(result => result.value);
     items.push({ size, orientation, quantity, original, print, preview });
   }
   return checkoutJSON(endpoint, {
@@ -120,17 +162,19 @@ async function submitOrderFiles(attempt, endpoint) {
 }
 
 async function stripeCheckout() {
-  let attempt = sessionStorage.getItem('pawlaroid-checkout-attempt') ?? crypto.randomUUID();
+  let attempt = getCheckoutAttempt();
   for (let retry = 0; retry < 2; retry++) {
-    sessionStorage.setItem('pawlaroid-checkout-attempt', attempt);
+    try { sessionStorage.setItem('pawlaroid-checkout-attempt', attempt); } catch {}
     const result = await submitOrderFiles(attempt, '/api/checkout/session');
     if (result.expired) {
-      attempt = crypto.randomUUID();
+      checkoutAttempt = attempt = crypto.randomUUID();
       continue;
     }
-    sessionStorage.setItem('pawlaroid-checkout-lines', JSON.stringify({
-      order: result.id, lines: state.cart.map(localLineKey),
-    }));
+    try {
+      sessionStorage.setItem('pawlaroid-checkout-lines', JSON.stringify({
+        order: result.id, lines: state.cart.map(localLineKey),
+      }));
+    } catch {}
     location.assign(result.url);
     return;
   }
@@ -151,6 +195,7 @@ async function checkStripeOrder() {
       const cart = state.cart.filter(item => !acceptedLines.has(localLineKey(item)));
       const edits = Object.fromEntries(Object.entries(state.edits).filter(([itemId]) => cart.some(item => item.id === itemId)));
       if (await commit({ ...state, cart, edits })) {
+        checkoutAttempt = null;
         sessionStorage.removeItem('pawlaroid-checkout-attempt');
         sessionStorage.removeItem('pawlaroid-checkout-lines');
       }
@@ -362,7 +407,7 @@ function reviewView(item, editing) {
       <div class="preview-stage tee-stage">
         <div id="shirt-front" data-front>${tee(item, true)}</div>
         <div id="shirt-back" data-back hidden>${teeBack()}</div>
-        ${action('Zoom in', 'zoom-tee', 'tee-zoom-button', 'aria-controls="shirt-front shirt-back"')}
+        ${action(zoomIcon, 'zoom-tee', 'tee-zoom-button', 'aria-label="Zoom in" aria-controls="shirt-front shirt-back"')}
         ${action(chevron, 'flip-tee', 'mockup-toggle', 'aria-controls="shirt-front shirt-back" aria-label="Show back of T-shirt"')}
       </div>
       ${link(pencilIcon + ' Edit photo', createUrl(2), 'text-link photo-action')}
@@ -596,6 +641,13 @@ function render(focus = false) {
     '<dialog id="bag-drawer" class="bag-drawer" aria-labelledby="bag-drawer-title"></dialog>' +
     '<div class="notification" id="notice" role="alert" hidden></div>';
   message(notice);
+  if (pathname === '/cart' && stripeActive && !document.head.querySelector('[data-stripe-preconnect]')) {
+    const connection = document.createElement('link');
+    connection.rel = 'preconnect';
+    connection.href = 'https://checkout.stripe.com';
+    connection.dataset.stripePreconnect = '';
+    document.head.append(connection);
+  }
   const batchProgress = app.querySelector('#batch-progress');
   if (batchProgress) {
     fetch('/api/checkout/batch-count').then(response => response.ok ? response.json() : null).then(result => {
@@ -907,9 +959,7 @@ app.addEventListener('change', async ({ target }) => {
     acknowledgment = target.checked
       ? { cart: state.cart, version: policyContent.version, acceptedAt: new Date().toISOString() }
       : null;
-    if (stripeActive && acknowledgment && preparedPreview?.cart !== state.cart) {
-      preparedPreview = { cart: state.cart, images: prepareTeePreviews(state.cart).catch(() => null) };
-    }
+    if (stripeActive && acknowledgment) warmCheckout(state.cart, acknowledgment.version);
     app.querySelector('#cart-checkout').disabled = checkoutUnavailable || !hasAcknowledgedPolicies();
   }
   if (target.name === 'orientation') {
@@ -985,7 +1035,7 @@ function getTeeGesture(shirt, stage) {
 
 function applyTeeZoom({ shirt, stage, x, y, scale }) {
   stage.classList.toggle('is-pinched', scale > 1);
-  stage.querySelector('.tee-zoom-button').textContent = scale > 1 ? 'Zoom out' : 'Zoom in';
+  stage.querySelector('.tee-zoom-button').setAttribute('aria-label', scale > 1 ? 'Zoom out' : 'Zoom in');
   shirt.style.transform = scale === 1 ? '' : `translate(${x}px, ${y}px) scale(${scale})`;
 }
 

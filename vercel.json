@@ -6,6 +6,9 @@
   "outputDirectory": "dist",
   "git": { "deploymentEnabled": false },
   "functions": { "api/checkout.js": { "includeFiles": "legal/docs/policies/*.md" } },
+  "redirects": [
+    { "source": "/:path*", "has": [{ "type": "host", "value": "www.pawlaroid.co" }], "destination": "https://pawlaroid.co/:path*", "permanent": true }
+  ],
   "rewrites": [
     { "source": "/policy-content.json", "destination": "/api/checkout?checkoutRoute=config" },
     { "source": "/api/checkout/:action", "destination": "/api/checkout?checkoutRoute=:action" },

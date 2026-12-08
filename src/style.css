@@ -548,13 +548,16 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
     z-index: 1;
     inset: auto auto 8px 8px;
     min-height: 44px;
-    padding: 0 10px;
+    min-width: 44px;
+    justify-content: center;
+    padding: 0;
     border: 1px solid var(--line);
     background: var(--paper);
     color: var(--ink);
     font-size: 13px;
   }
   .tee-zoom-button:focus-visible { outline-offset: 2px; }
+  .tee-stage.is-pinched .zoom-plus { display: none; }
   .tee-stage .tee { touch-action: pan-y; }
   .tee-stage.is-pinched .tee { touch-action: none; }
   .tee-stage .tee img { -webkit-user-drag: none; }
