@@ -360,10 +360,11 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
 @media (max-width: 720px) {
   .site-header { min-height: 66px; padding-block: 10px; }
   .brand img { width: 126px; }
-  .hero-tees { --hero-tee-width: 160vw; --hero-tee-scale: calc(.8 * 1.56); }
+  .hero-tees { --hero-tee-width: 160vw; --hero-tee-scale: calc(.8 * 1.56 * .95); }
   .hero h1 { font-size: clamp(25.2px, 4.9vw, 37.1px); }
   .hero { --hero-price-size: 19.5px; --hero-title-size: clamp(37.8px, 7.35vw, 55.65px); }
   .hero-price { font-size: var(--hero-price-size); }
+  .hero-button { top: 10px; }
   .hero:has(.hero-price) .hero-button { font-size: calc(var(--hero-price-size) / var(--hero-button-scale)); }
   .upload-stage { margin-inline: calc(-1 * var(--shell-gutter)); padding-inline: var(--shell-gutter); }
   /* The two-row footer leaves at least 84px for the hem, even in landscape. */
