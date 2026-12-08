@@ -564,7 +564,7 @@ function cart() {
         ${policyContent ? '' : '<p role="status">Policies are temporarily unavailable.</p>' + action('Retry policies', 'retry-policies', 'text-link')}
       </div>
       ${action('Checkout ' + arrow, 'checkout', 'button primary', `id="cart-checkout" ${!checkoutUnavailable() && hasAcknowledgedPolicies() ? '' : 'disabled'}`)}
-      <p id="checkout-status" class="fine" role="status" hidden></p>
+      <p id="checkout-status" class="fine checkout-status" role="status"></p>
     </aside></div>
   </main>`;
 }
@@ -846,12 +846,11 @@ async function handleAction(name, id) {
       if (!checkoutUnavailable() && hasAcknowledgedPolicies()) {
         if (stripeActive()) {
           const status = app.querySelector('#checkout-status');
-          status.hidden = false;
-          status.textContent = 'Opening secure checkout…';
+          status.innerHTML = '<span class="checkout-spinner" aria-hidden="true"></span>Opening secure checkout…';
           try {
             await stripeCheckout();
           } catch (error) {
-            status.hidden = true;
+            status.replaceChildren();
             if (error.policyChanged) {
               acknowledgment = null;
               await refreshPolicies();
@@ -1251,6 +1250,9 @@ for (const type of ['dragover', 'dragleave', 'drop']) {
 }
 
 window.addEventListener('popstate', () => render(true));
+window.addEventListener('pageshow', event => {
+  if (event.persisted) app.querySelector('#checkout-status')?.replaceChildren();
+});
 const reloadedEditor = route().pathname === '/create' && performance.getEntriesByType('navigation')[0]?.type === 'reload';
 if (reloadedEditor) restartDesign(createUrl(1, null), true);
 else render();

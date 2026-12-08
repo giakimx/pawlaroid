@@ -338,6 +338,20 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
 .line-total { font-size: 14px; }
 .summary { border: 1px solid var(--line); background: var(--paper); padding: 24px; }
 .summary .button { width: 100%; margin-top: 10px; }
+.checkout-status { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; }
+.checkout-status:empty { margin: 0; }
+.checkout-spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .checkout-spinner { animation: checkout-spin .8s linear infinite; }
+}
+@keyframes checkout-spin { to { transform: rotate(360deg); } }
 .cart-heading .add-shirt {
   justify-content: center;
   margin-inline-start: auto;
