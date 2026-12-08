@@ -16,6 +16,8 @@ const emptyDesign = () => ({ id: crypto.randomUUID(), source: null, orientation:
 const initial = () => ({ draft: emptyDesign(), edits: {}, cart: [], order: null });
 let state = initial();
 let notice = '';
+let storageNotice = '';
+let loadedStorage = false;
 let busy = false;
 let generation = 0;
 let bitmap;
@@ -31,8 +33,9 @@ const policyContentRequest = designDemo ? Promise.resolve(null) : fetch('/policy
 
 try {
   state = (await load()) ?? state;
+  loadedStorage = true;
 } catch {
-  notice = 'Browser storage is unavailable. Reload with site storage enabled to keep designs.';
+  storageNotice = 'Browser storage is unavailable. New designs and changes to your bag will only last in this tab.';
 }
 const policyContent = await policyContentRequest;
 const stripeActive = ['test', 'live'].includes(policyContent?.checkoutMode);
@@ -130,24 +133,40 @@ async function checkStripeOrder() {
       const acceptedLines = new Set(pending.lines);
       const cart = state.cart.filter(item => !acceptedLines.has(localLineKey(item)));
       const edits = Object.fromEntries(Object.entries(state.edits).filter(([itemId]) => cart.some(item => item.id === itemId)));
-      await commit({ ...state, cart, edits });
-      sessionStorage.removeItem('pawlaroid-checkout-attempt');
-      sessionStorage.removeItem('pawlaroid-checkout-lines');
+      if (await commit({ ...state, cart, edits })) {
+        sessionStorage.removeItem('pawlaroid-checkout-attempt');
+        sessionStorage.removeItem('pawlaroid-checkout-lines');
+      }
     }
   } catch {
     if (stripeOrder?.id !== id) stripeOrder = { id, error: true };
   }
 }
 
-function persist(snapshot = state) {
+async function persist(snapshot = state) {
+  // A failed read may hide an existing bag. Keep this session in memory so it cannot overwrite that bag.
+  if (!loadedStorage) return false;
   const copy = structuredClone(snapshot);
-  const operation = queue.then(() => save(copy));
-  queue = operation.catch(() => {});
-  return operation;
+  const operation = queue.then(async () => {
+    try {
+      await save(copy);
+      storageNotice = '';
+      message(notice);
+      return true;
+    } catch (error) {
+      storageNotice = error.name === 'QuotaExceededError'
+        ? 'Browser storage is full. Your latest changes are available in this tab only.'
+        : 'Your latest changes could not be saved to browser storage. They are available in this tab only.';
+      message(notice);
+      return false;
+    }
+  });
+  queue = operation;
+  return await operation;
 }
 
 function storeDraft() {
-  persist().catch(() => message('The latest draft could not be stored. Keep this tab open.'));
+  void persist();
 }
 
 const route = () => new URL(location.href);
@@ -579,8 +598,10 @@ function render(focus = false) {
 function message(text) {
   notice = text;
   const element = document.querySelector('#notice');
-  element.textContent = text;
-  element.hidden = !text;
+  if (!element) return;
+  const display = [notice, storageNotice].filter(Boolean).join(' ');
+  if (element.textContent !== display) element.textContent = display;
+  element.hidden = !display;
 }
 
 async function prepareArtwork(version, item) {
@@ -665,8 +686,9 @@ function updateSaveButton() {
 }
 
 async function commit(next) {
-  await persist(next);
+  const saved = await persist(next);
   state = next;
+  return saved;
 }
 
 async function handleAction(name, id) {
