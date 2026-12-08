@@ -77,8 +77,8 @@ await startupPolicies;
 const stripeActive = () => ['test', 'live'].includes(checkoutConfig?.checkoutMode);
 const checkoutUnavailable = () => checkoutConfig?.checkoutMode === 'unavailable';
 const storesOrderFiles = () => checkoutConfig?.storesOrderFiles === true;
-const shippingCheckoutNote = () => stripeActive() && checkoutConfig.calculatesTax
-  ? 'Shipping and tax are calculated at checkout.' : 'Tax included, shipping calculated at checkout.';
+const shippingCheckoutNote = () => `${stripeActive() && checkoutConfig.calculatesTax
+  ? 'Shipping and tax are calculated at checkout.' : 'Tax included, shipping calculated at checkout.'}<br>Estimated shipping 2+ weeks.`;
 let batchCount = product.batch.startingCount;
 let stripeOrder = null;
 const paymentReference = () => route().searchParams.get('order');
