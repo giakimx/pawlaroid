@@ -30,22 +30,54 @@ let checkoutAttempt;
 let frontMockupWarmed = false;
 const mobileLayout = window.matchMedia('(max-width: 720px)');
 const designDemo = document.querySelector('meta[name="pawlaroid-mode"]')?.content === 'design-demo';
-const policyContentRequest = designDemo ? Promise.resolve(null) : fetch('/policy-content.json')
-  .then(response => response.ok ? response.json() : null)
-  .catch(() => null);
+let policyContent;
+let checkoutConfig;
+let policyRequest;
 
+async function readPolicies(url) {
+  const request = new AbortController();
+  const timer = setTimeout(() => request.abort(), 4000);
+  try {
+    const response = await fetch(url, { signal: request.signal });
+    const result = response.ok ? await response.json() : null;
+    return result?.version && result.sections?.['terms-and-conditions'] &&
+      result.sections?.['returns-refunds'] ? result : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
+function refreshPolicies() {
+  if (designDemo) return Promise.resolve();
+  if (!policyRequest) {
+    policyRequest = (async () => {
+      const liveConfig = await readPolicies('/api/checkout/config') ?? await readPolicies('/policy-content.json');
+      if (['live', 'test', 'demo', 'unavailable'].includes(liveConfig?.checkoutMode)) {
+        checkoutConfig = liveConfig;
+        policyContent = liveConfig;
+        if (acknowledgment?.version !== policyContent.version) acknowledgment = null;
+      } else {
+        policyContent ??= await readPolicies('/storefront-policies.json');
+      }
+    })().finally(() => { policyRequest = null; });
+  }
+  return policyRequest;
+}
+
+const startupPolicies = refreshPolicies();
 try {
   state = { ...state, ...await load() };
   loadedStorage = true;
 } catch {
   // Continue in memory when the browser does not allow storage.
 }
-const policyContent = await policyContentRequest;
-const stripeActive = ['test', 'live'].includes(policyContent?.checkoutMode);
-const checkoutUnavailable = policyContent?.checkoutMode === 'unavailable';
-const storesOrderFiles = policyContent?.storesOrderFiles === true;
-const shippingCheckoutNote = stripeActive && policyContent.calculatesTax
+await startupPolicies;
+const stripeActive = () => ['test', 'live'].includes(checkoutConfig?.checkoutMode);
+const checkoutUnavailable = () => checkoutConfig?.checkoutMode === 'unavailable';
+const storesOrderFiles = () => checkoutConfig?.storesOrderFiles === true;
+const shippingCheckoutNote = () => stripeActive() && checkoutConfig.calculatesTax
   ? 'Shipping and tax are calculated at checkout.' : 'Tax included, shipping calculated at checkout.';
 let batchCount = product.batch.startingCount;
 let stripeOrder = null;
@@ -58,7 +90,11 @@ function localLineKey({ id, revision, size, orientation, quantity }) {
 async function checkoutJSON(url, options) {
   const response = await fetch(url, options);
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
+  if (!response.ok) {
+    const error = new Error(result.error);
+    error.policyChanged = response.status === 409 && /polic/i.test(result.error ?? '');
+    throw error;
+  }
   return result;
 }
 
@@ -74,7 +110,7 @@ async function requestArtworkTicket(attempt, kind, file, version) {
 }
 
 async function uploadCheckoutArtwork(attempt, kind, file, version) {
-  if (!policyContent?.directArtworkUploads) {
+  if (!checkoutConfig?.directArtworkUploads) {
     return checkoutJSON(`/api/checkout/artwork?attempt=${attempt}&kind=${kind}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/octet-stream', 'X-Pawlaroid-Policy': version },
@@ -114,7 +150,7 @@ function warmCheckout(cart, version) {
   if (preparedPreview?.cart !== cart) {
     preparedPreview = { cart, images: prepareTeePreviews(cart).catch(() => null) };
   }
-  if (!policyContent.directArtworkUploads) return;
+  if (!checkoutConfig.directArtworkUploads) return;
   const attempt = getCheckoutAttempt();
   if (preparedUploads?.cart === cart && preparedUploads.attempt === attempt &&
       Date.now() - preparedUploads.created < 8 * 60_000) return;
@@ -205,7 +241,7 @@ async function checkStripeOrder() {
 
 async function persist(snapshot = state, saveBag = false) {
   // A failed read may hide an existing bag. Keep this session in memory so it cannot overwrite that bag.
-  if (!loadedStorage) return false;
+  if (!loadedStorage && !saveBag) return false;
   const copy = structuredClone(snapshot);
   const operation = queue.then(() => save(copy, saveBag)).then(() => true, () => false);
   queue = operation;
@@ -484,7 +520,7 @@ function bagDrawerContent() {
     </div>
     <div class="bag-drawer-actions">
       ${state.cart.length ? `${orderTotals(subtotal(state.cart))}
-        <p class="fine muted">${shippingCheckoutNote}</p>` : ''}
+        <p class="fine muted">${shippingCheckoutNote()}</p>` : ''}
       ${link('Go to cart ' + arrow, '/cart', 'button primary')}
       <ul class="payment-badges" aria-label="Payment method icons">
         ${paymentBadges.map(([file, name]) => `<li><img src="/assets/payment/${file}.svg" alt="${name}" width="38" height="24"></li>`).join('')}
@@ -526,18 +562,18 @@ function cart() {
     </ul>
     <aside class="summary"><h2>Order summary</h2>
       ${orderTotals(subtotal(state.cart))}
-      <p class="fine muted">${checkoutUnavailable ? 'Online checkout is coming soon.' : shippingCheckoutNote}</p>
-      ${storesOrderFiles ? '<p class="fine">Your original photo and print file are saved privately with your order.</p>' : ''}
-      ${policyContent?.checkoutMode === 'test' ? '<p class="fine">Stripe test mode. No real payment is collected.</p>' : ''}
+      <p class="fine muted">${checkoutUnavailable() ? 'Online checkout is coming soon.' : shippingCheckoutNote()}</p>
+      ${storesOrderFiles() ? '<p class="fine">Your original photo and print file are saved privately with your order.</p>' : ''}
+      ${checkoutConfig?.checkoutMode === 'test' ? '<p class="fine">Stripe test mode. No real payment is collected.</p>' : ''}
       <div class="checkout-policies">
-        ${stripeActive && policyContent.directArtworkUploads ? '<p>Checking the box temporarily uploads your design files to prepare checkout.</p>' : ''}
+        ${stripeActive() && checkoutConfig.directArtworkUploads ? '<p>Checking the box temporarily uploads your design files to prepare checkout.</p>' : ''}
         <label class="policy-acknowledgment">
           <input type="checkbox" id="policy-acknowledgment" ${hasAcknowledgedPolicies() ? 'checked' : ''} ${policyContent ? '' : 'disabled'}>
           <span>I agree to the ${link('Terms &amp; Conditions', policyUrl('terms-and-conditions'))} and acknowledge the ${link('sales policy', policyUrl('returns-refunds'))}.</span>
         </label>
-        ${policyContent ? '' : '<p>Policies could not be loaded. Reload this page to continue.</p>'}
+        ${policyContent ? '' : '<p role="status">Policies are temporarily unavailable.</p>' + action('Retry policies', 'retry-policies', 'text-link')}
       </div>
-      ${action('Checkout ' + arrow, 'checkout', 'button primary', `id="cart-checkout" ${!checkoutUnavailable && hasAcknowledgedPolicies() ? '' : 'disabled'}`)}
+      ${action('Checkout ' + arrow, 'checkout', 'button primary', `id="cart-checkout" ${!checkoutUnavailable() && hasAcknowledgedPolicies() ? '' : 'disabled'}`)}
       <p id="checkout-status" class="fine" role="status" hidden></p>
     </aside></div>
   </main>`;
@@ -547,14 +583,14 @@ function checkout() {
   return `<main id="main" tabindex="-1" class="shell narrow">
     <p class="eyebrow">PROTOTYPE · SIMULATED CHECKOUT</p><h1>Simulated checkout</h1>
     <p>This demo creates a local order reference. No payment, contact, or shipping information is collected.</p>
-    ${storesOrderFiles ? '<p>The original photo, print file, and tee preview are saved on the test server.</p>' : ''}
+    ${storesOrderFiles() ? '<p>The original photo, print file, and tee preview are saved on the test server.</p>' : ''}
     ${orderTotals(subtotal(state.cart))}
     <div class="actions">${action('Place simulated order ' + arrow, 'confirm', 'button primary')}${link('Cancel and return to cart', '/cart', 'text-link')}</div>
   </main>`;
 }
 
 function success() {
-  if (stripeActive && paymentReference()) {
+  if (paymentReference()) {
     const order = stripeOrder?.id === paymentReference() ? stripeOrder : null;
     return `<main id="main" tabindex="-1" class="shell narrow">
       <h1>${order?.paid ? 'Payment received' : order?.error ? 'Order status unavailable' : 'Confirming your payment'}</h1>
@@ -593,7 +629,7 @@ function policies() {
     </ul></nav>
     ${section ? `<section id="${activeId}" class="policy-section" tabindex="-1">
       ${section.html}${section.afterChart === null ? '' : sizeGuideChart() + section.afterChart}
-    </section>` : '<p>The policies could not be loaded. Reload the page to try again.</p>'}
+    </section>` : '<p role="status">Policies are temporarily unavailable.</p>' + action('Retry policies', 'retry-policies', 'text-link')}
   </main>`;
 }
 
@@ -628,7 +664,7 @@ function render(focus = false) {
     history.replaceState({}, '', '/');
     pathname = '/';
   }
-  if (['/checkout', '/shop/stripe'].includes(pathname) && (checkoutUnavailable || stripeActive || !state.cart.length || !hasAcknowledgedPolicies())) {
+  if (['/checkout', '/shop/stripe'].includes(pathname) && (checkoutConfig?.checkoutMode !== 'demo' || !state.cart.length || !hasAcknowledgedPolicies())) {
     history.replaceState({}, '', '/cart');
     pathname = '/cart';
   }
@@ -640,7 +676,7 @@ function render(focus = false) {
     '<dialog id="bag-drawer" class="bag-drawer" aria-labelledby="bag-drawer-title"></dialog>' +
     '<div class="notification" id="notice" role="alert" hidden></div>';
   message(notice);
-  if (pathname === '/cart' && stripeActive && !document.head.querySelector('[data-stripe-preconnect]')) {
+  if (pathname === '/cart' && stripeActive() && !document.head.querySelector('[data-stripe-preconnect]')) {
     const connection = document.createElement('link');
     connection.rel = 'preconnect';
     connection.href = 'https://checkout.stripe.com';
@@ -811,8 +847,14 @@ async function handleAction(name, id) {
       break;
     }
     case 'checkout':
-      if (!checkoutUnavailable && hasAcknowledgedPolicies()) {
-        if (stripeActive) {
+      if (!checkoutConfig) await refreshPolicies();
+      if (!checkoutConfig || !hasAcknowledgedPolicies()) {
+        render();
+        message(checkoutConfig ? 'Review and acknowledge the current policies to continue.' : 'Could not reach checkout. Try again in a moment.');
+        break;
+      }
+      if (!checkoutUnavailable() && hasAcknowledgedPolicies()) {
+        if (stripeActive()) {
           const status = app.querySelector('#checkout-status');
           status.hidden = false;
           status.textContent = 'Opening secure checkout…';
@@ -820,10 +862,22 @@ async function handleAction(name, id) {
             await stripeCheckout();
           } catch (error) {
             status.hidden = true;
-            message(error.message || 'Checkout is temporarily unavailable. Try again.');
+            if (error.policyChanged) {
+              acknowledgment = null;
+              await refreshPolicies();
+              render();
+              message('Review and acknowledge the current policies to continue.');
+            } else {
+              message(error.message || 'Checkout is temporarily unavailable. Try again.');
+            }
           }
         } else navigate('/shop/stripe');
       }
+      break;
+    case 'retry-policies':
+      await refreshPolicies();
+      render();
+      app.querySelector('#policy-acknowledgment:not(:disabled), .policy-section, [data-action="retry-policies"]')?.focus();
       break;
     case 'payment-status':
       await checkStripeOrder();
@@ -838,7 +892,7 @@ async function handleAction(name, id) {
         subtotal: itemsSubtotal,
         policyAcknowledgment: { version: acknowledgment.version, acceptedAt: acknowledgment.acceptedAt },
       };
-      if (storesOrderFiles) {
+      if (storesOrderFiles()) {
         const key = 'pawlaroid-demo-order-attempt';
         const attempt = sessionStorage.getItem(key) ?? crypto.randomUUID();
         sessionStorage.setItem(key, attempt);
@@ -850,7 +904,7 @@ async function handleAction(name, id) {
         }
       }
       await commit({ ...state, cart: [], edits: {}, order });
-      if (storesOrderFiles) sessionStorage.removeItem('pawlaroid-demo-order-attempt');
+      if (storesOrderFiles()) sessionStorage.removeItem('pawlaroid-demo-order-attempt');
       navigate('/order/success', true);
       break;
     }
@@ -958,8 +1012,8 @@ app.addEventListener('change', async ({ target }) => {
     acknowledgment = target.checked
       ? { cart: state.cart, version: policyContent.version, acceptedAt: new Date().toISOString() }
       : null;
-    if (stripeActive && acknowledgment) warmCheckout(state.cart, acknowledgment.version);
-    app.querySelector('#cart-checkout').disabled = checkoutUnavailable || !hasAcknowledgedPolicies();
+    if (stripeActive() && acknowledgment) warmCheckout(state.cart, acknowledgment.version);
+    app.querySelector('#cart-checkout').disabled = checkoutUnavailable() || !hasAcknowledgedPolicies();
   }
   if (target.name === 'orientation') {
     const item = design();
@@ -1210,7 +1264,7 @@ window.addEventListener('popstate', () => render(true));
 const reloadedEditor = route().pathname === '/create' && performance.getEntriesByType('navigation')[0]?.type === 'reload';
 if (reloadedEditor) restartDesign(createUrl(1, null), true);
 else render();
-if (stripeActive && route().pathname === '/order/success' && paymentReference()) {
+if (route().pathname === '/order/success' && paymentReference()) {
   checkStripeOrder().then(() => {
     if (route().pathname === '/order/success') render();
   });

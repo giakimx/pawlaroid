@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { product } from './src/config.js';
 import { archiveArtwork, artworkReference, attemptPattern, filesystemOrderStorage, InvalidArtwork, maxArtworkBytes, stageArtwork, stagePath } from './order-artwork.mjs';
 import { blobOrderStorage } from './blob-order-storage.mjs';
+import { readBagBackup, writeBagBackup } from './bag-backup.mjs';
 
 const key = process.env.STRIPE_SECRET_KEY;
 const secret = process.env.STRIPE_WEBHOOK_SECRET;
@@ -289,6 +290,13 @@ async function handleWebhook(request) {
 
 export async function checkoutRequest(request, response, url, policyVersion) {
   try {
+    if (hosted && stripeReady && url.pathname === '/api/checkout/bag') {
+      if (request.method === 'GET') return await readBagBackup(request, response, blobToken);
+      if (request.method === 'POST') {
+        requireStorefront(request, 'application/json');
+        return await writeBagBackup(request, response, blobToken, parseJSON(await body(request, 4096)));
+      }
+    }
     if (request.method === 'GET' && url.pathname === '/api/checkout/batch-count') {
       const names = stripeReady ? await storage.listNames(batchPrefix) : [];
       const units = names.reduce((sum, name) => {

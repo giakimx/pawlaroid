@@ -18,8 +18,9 @@ createServer(async (request, response) => {
     await checkoutRequest(request, response, url, policies.version);
     return;
   }
-  if (pathname === '/policy-content.json') {
-    response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(policyContent);
+  if (['/policy-content.json', '/api/checkout/config', '/storefront-policies.json'].includes(pathname)) {
+    response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
+      .end(pathname === '/storefront-policies.json' ? JSON.stringify(policies) : policyContent);
     return;
   }
   if (pathname === '/src/vendor/heic-to.js') {
