@@ -16,7 +16,6 @@ const emptyDesign = () => ({ id: crypto.randomUUID(), source: null, orientation:
 const initial = () => ({ draft: emptyDesign(), edits: {}, cart: [], order: null });
 let state = initial();
 let notice = '';
-let storageNotice = '';
 let loadedStorage = false;
 let busy = false;
 let generation = 0;
@@ -35,7 +34,7 @@ try {
   state = (await load()) ?? state;
   loadedStorage = true;
 } catch {
-  storageNotice = 'Browser storage is unavailable. New designs and changes to your bag will only last in this tab.';
+  // Continue in memory when the browser does not allow storage.
 }
 const policyContent = await policyContentRequest;
 const stripeActive = ['test', 'live'].includes(policyContent?.checkoutMode);
@@ -147,22 +146,9 @@ async function persist(snapshot = state) {
   // A failed read may hide an existing bag. Keep this session in memory so it cannot overwrite that bag.
   if (!loadedStorage) return false;
   const copy = structuredClone(snapshot);
-  const operation = queue.then(async () => {
-    try {
-      await save(copy);
-      storageNotice = '';
-      message(notice);
-      return true;
-    } catch (error) {
-      storageNotice = error.name === 'QuotaExceededError'
-        ? 'Browser storage is full. Your latest changes are available in this tab only.'
-        : 'Your latest changes could not be saved to browser storage. They are available in this tab only.';
-      message(notice);
-      return false;
-    }
-  });
+  const operation = queue.then(() => save(copy)).then(() => true, () => false);
   queue = operation;
-  return await operation;
+  return operation;
 }
 
 function storeDraft() {
@@ -599,9 +585,8 @@ function message(text) {
   notice = text;
   const element = document.querySelector('#notice');
   if (!element) return;
-  const display = [notice, storageNotice].filter(Boolean).join(' ');
-  if (element.textContent !== display) element.textContent = display;
-  element.hidden = !display;
+  if (element.textContent !== text) element.textContent = text;
+  element.hidden = !text;
 }
 
 async function prepareArtwork(version, item) {
@@ -859,7 +844,7 @@ app.addEventListener('click', async event => {
   try {
     await handleAction(button.dataset.action, button.closest('[data-item]')?.dataset.item);
   } catch {
-    message('This change could not be saved. Check available browser storage and try again.');
+    message('This change could not be completed. Try again.');
   } finally {
     button.disabled = false;
     busy = false;
