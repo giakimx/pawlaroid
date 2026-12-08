@@ -551,7 +551,7 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
     min-width: 44px;
     justify-content: center;
     padding: 0;
-    border: 1px solid var(--line);
+    border: 0;
     background: var(--paper);
     color: var(--ink);
     font-size: 13px;
