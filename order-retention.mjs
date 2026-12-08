@@ -3,6 +3,7 @@ const retentionDays = 60;
 const day = 86_400_000;
 const retentionPrefix = 'artwork-retention/';
 const filename = /^line-\d{2}-(?:original\.(?:jpg|png|heic)|(?:print|preview)\.png)$/;
+const numberPattern = /^\d{10}-[a-z]{3}$/;
 
 export async function readOrderRecord(storage, id, type) {
   const data = await storage.read(id + '.' + type + '.json');
@@ -11,8 +12,25 @@ export async function readOrderRecord(storage, id, type) {
 
 export async function orderArtworkPaths(storage, id) {
   if (!orderIdPattern.test(id)) throw new Error('Invalid private order ID.');
-  const prefix = id + '/';
+  const archive = await readOrderRecord(storage, id, 'artwork');
+  if (archive?.folder && (!numberPattern.test(archive.orderNumber) ||
+      ![archive.orderNumber, `${archive.orderNumber}/${id}`].includes(archive.folder))) {
+    throw new Error('Invalid saved artwork folder.');
+  }
+  const prefix = (archive?.folder ?? id) + '/';
   return (await storage.listNames(prefix)).filter(name => filename.test(name)).map(name => prefix + name);
+}
+
+export async function reserveOrderArtworkFolder(storage, id, proposedNumber) {
+  if (!orderIdPattern.test(id) || !numberPattern.test(proposedNumber)) throw new Error('Invalid order artwork reference.');
+  // Persist the display number before writing images so retries reuse the same destination.
+  const referencePath = id + '.artwork-number.json';
+  await storage.writeOnce(referencePath, JSON.stringify({ number: proposedNumber }));
+  const { number } = await readOrderRecord(storage, id, 'artwork-number');
+  const primaryPath = `order-numbers/${number}/.primary`;
+  const reserved = await storage.writeOnce(primaryPath, id);
+  const ownsFolder = reserved || (await storage.read(primaryPath))?.toString() === id;
+  return { number, folder: ownsFolder ? number : `${number}/${id}` };
 }
 
 async function retentionRecord(storage, id) {

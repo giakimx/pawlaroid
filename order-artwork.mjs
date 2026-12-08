@@ -183,12 +183,12 @@ export async function validateStagedArtwork(storage, attempt, items) {
   });
 }
 
-export async function archiveArtwork(storage, id, attempt, items) {
+export async function archiveArtwork(storage, folder, attempt, items) {
   return mapCheckoutLines(items, async ({ original, print, preview, ...item }, index) => {
     const prefix = 'line-' + String(index + 1).padStart(2, '0');
-    const originalPath = id + '/' + prefix + '-original.' + original.extension;
-    const printPath = id + '/' + prefix + '-print.png';
-    const previewPath = id + '/' + prefix + '-preview.png';
+    const originalPath = folder + '/' + prefix + '-original.' + original.extension;
+    const printPath = folder + '/' + prefix + '-print.png';
+    const previewPath = folder + '/' + prefix + '-preview.png';
     const stagedOriginal = stagePath(attempt, 'original', original);
     const [rawPrint, previewBytes, originalBytes] = await Promise.all([
       readStagedArtwork(storage, stagePath(attempt, 'print', print), print, 'print'),

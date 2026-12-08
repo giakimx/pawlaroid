@@ -51,7 +51,7 @@ test('artwork stays temporary through unpaid checkout, then expires 60 days afte
   };
   const stripeSession = { id: 'cs_test_fixture', url: 'https://checkout.stripe.com/fixture', livemode: false,
     status: 'open', allow_promotion_codes: true, customer_details: { email: 'gig@example.com', phone: '+15555550123' },
-    custom_fields: [{ key: 'first_name', text: { value: 'Sample' } }, { key: 'last_name', text: { value: 'Customer' } }],
+    collected_information: { shipping_details: { name: 'Sample Customer' } },
     total_details: { amount_discount: 300, amount_shipping: 599, amount_tax: 0 }, automatic_tax: { enabled: false } };
   const stripeEndpoint = 'https://api.stripe.com/v1/checkout/sessions';
   const sessionEndpoint = stripeEndpoint + '/' + stripeSession.id;
@@ -65,9 +65,8 @@ test('artwork stays temporary through unpaid checkout, then expires 60 days afte
     assert.equal(url, stripeEndpoint);
     assert.equal(body.get('allow_promotion_codes'), 'true');
     assert.equal(body.get('phone_number_collection[enabled]'), 'true');
-    assert.equal(body.get('custom_fields[0][key]'), 'first_name');
-    assert.equal(body.get('custom_fields[1][key]'), 'last_name');
-    assert.equal(body.get('custom_fields[1][optional]'), 'false');
+    assert.ok(![...body.keys()].some(field => field.startsWith('custom_fields[')));
+    assert.equal(body.get('shipping_address_collection[allowed_countries][]'), product.shipping.country);
     assert.match(body.get('success_url'), /&session_id=\{CHECKOUT_SESSION_ID\}$/);
     stripeSession.metadata = { pawlaroid_checkout_schema: body.get('metadata[pawlaroid_checkout_schema]') };
     stripeSession.client_reference_id = body.get('client_reference_id');
@@ -101,9 +100,10 @@ test('artwork stays temporary through unpaid checkout, then expires 60 days afte
     ...stripeSession, amount_subtotal: product.price, currency: product.currency.toLowerCase(),
     shipping_cost: { amount_subtotal: product.shipping.flatRate }, amount_total: product.price + product.shipping.flatRate - 300,
   };
+  const eventTimestamp = Math.floor(Date.now() / 1000);
   function webhook(type, paymentStatus, fields = {}) {
     const now = Math.floor(Date.now() / 1000);
-    const event = { type, created: now, data: { object: { ...session, ...fields, payment_status: paymentStatus } } };
+    const event = { type, created: eventTimestamp, data: { object: { ...session, ...fields, payment_status: paymentStatus } } };
     const signature = createHmac('sha256', signingSecret).update(now + '.' + JSON.stringify(event)).digest('hex');
     return post('webhook', event, { 'stripe-signature': 't=' + now + ',v1=' + signature });
   }
@@ -124,11 +124,24 @@ test('artwork stays temporary through unpaid checkout, then expires 60 days afte
   assert.equal(receipt.result.receipt.discount, 300);
   const reference = receipt.result.receipt.number;
   assert.match(reference, /^\d{10}-gig$/);
-  assert.deepEqual(await storage.listNames(`order-numbers/${reference}/`), [id]);
+  assert.equal((await storage.read(`order-numbers/${reference}/${id}`)).toString(), `checkout/test/${reference}/`);
+  assert.deepEqual((await orderArtworkPaths(storage, id)).sort(),
+    ['original', 'preview', 'print'].map(kind => `${reference}/line-01-${kind}.png`));
   const preview = await call(receiptRoute + '&preview=0', { method: 'GET', headers: authorization });
   assert.equal(preview.headers['Content-Type'], 'image/png');
   assert.deepEqual(preview.result, pngHeaderFixture(800, 800));
   assert.equal((await call(receiptRoute + '&preview=0', { method: 'GET' })).status, 404);
+
+  const quantity = Math.floor(product.shipping.freeOver / product.price) + 1;
+  const { id: freeOrderId } = await post('session', { accepted: true, attempt, version, items: [{ ...item, quantity }] });
+  const zeroTotal = { client_reference_id: freeOrderId, amount_subtotal: quantity * product.price, amount_total: 0,
+    shipping_cost: { amount_subtotal: 0 } };
+  await webhook('checkout.session.completed', 'no_payment_required', { ...zeroTotal, status: 'open' });
+  assert.deepEqual(await orderArtworkPaths(storage, freeOrderId), []);
+  await webhook('checkout.session.completed', 'no_payment_required', { ...zeroTotal, status: 'complete' });
+  const secondOrderPaths = (await orderArtworkPaths(storage, freeOrderId)).sort();
+  assert.deepEqual(secondOrderPaths, ['original', 'preview', 'print'].map(kind => `${reference}/${freeOrderId}/line-01-${kind}.png`));
+  assert.equal((await readOrderRecord(storage, freeOrderId, 'payment')).total, 0);
 
   const now = Date.now();
   const period = 60 * 86_400_000;
@@ -140,22 +153,13 @@ test('artwork stays temporary through unpaid checkout, then expires 60 days afte
   await recordArtworkRetention(storage, id, { hold: false });
   assert.equal((await purgeDeliveredArtwork(storage, now + period)).deletedOrders, 1);
   assert.deepEqual(await orderArtworkPaths(storage, id), []);
+  assert.deepEqual((await orderArtworkPaths(storage, freeOrderId)).sort(), secondOrderPaths);
   assert.ok(await readOrderRecord(storage, id, 'payment'));
   assert.equal((await purgeDeliveredArtwork(storage, now + period)).deletedOrders, 0);
 
-  const quantity = Math.floor(product.shipping.freeOver / product.price) + 1;
-  const { id: freeOrderId } = await post('session', { accepted: true, attempt, version, items: [{ ...item, quantity }] });
-  const zeroTotal = { client_reference_id: freeOrderId, amount_subtotal: quantity * product.price, amount_total: 0,
-    shipping_cost: { amount_subtotal: 0 } };
-  await webhook('checkout.session.completed', 'no_payment_required', { ...zeroTotal, status: 'open' });
-  assert.deepEqual(await orderArtworkPaths(storage, freeOrderId), []);
-  await webhook('checkout.session.completed', 'no_payment_required', { ...zeroTotal, status: 'complete' });
-  assert.equal((await orderArtworkPaths(storage, freeOrderId)).length, 3);
-  assert.equal((await readOrderRecord(storage, freeOrderId, 'payment')).total, 0);
-
   const retryBody = { accepted: true, attempt, version, items: [item] };
   assert.deepEqual(await post('session', retryBody), { id, url: stripeSession.url });
-  stripeSession.allow_promotion_codes = null;
+  stripeSession.metadata = { pawlaroid_checkout_schema: 'receipt-v1' };
   assert.deepEqual(await post('session', retryBody), { expired: true });
   assert.equal(stripeSession.status, 'expired');
   stripeSession.status = 'open';

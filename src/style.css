@@ -345,11 +345,11 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
 .receipt-heading p { margin: 12px 0 0; font-size: clamp(16px, 2vw, 21px); }
 .receipt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
 .receipt-panel { background: #f2f2f2; border: 1px solid var(--ink); }
-.receipt-panel h2 { font-size: clamp(24px, 3vw, 31px); font-weight: 700; margin: 0; padding: 20px 20px 0; }
+.receipt-panel h2 { font-size: clamp(24px, 3vw, 31px); font-weight: 400; margin: 0; padding: 20px 20px 0; }
 .receipt-items { margin: 0; padding: 0; list-style: none; }
 .receipt-items li { display: grid; grid-template-columns: clamp(58px, 8.2vw, 118px) minmax(0, 1fr) auto; gap: clamp(10px, 1.5vw, 20px); padding: 20px; align-items: start; border-bottom: 1px dashed var(--ink); }
 .receipt-items img { width: 100%; height: auto; background: var(--paper); }
-.receipt-items h3 { font-size: clamp(15px, 1.8vw, 22px); margin: 0 0 6px; }
+.receipt-items h3 { font-size: clamp(15px, 1.8vw, 22px); font-weight: 400; margin: 0 0 6px; }
 .receipt-items p { margin: 4px 0; color: var(--muted); font-size: 13px; }
 .receipt-items li > strong { font-size: 13px; }
 .receipt-totals { margin: 0; padding: 18px 0 0; }

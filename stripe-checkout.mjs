@@ -6,7 +6,7 @@ import { mapCheckoutLines } from './src/checkout-batches.js';
 import { archiveArtwork, artworkReference, attemptPattern, filesystemOrderStorage, InvalidArtwork, maxArtworkBytes, stageArtwork, stagedArtworkPaths, stagePath, validateStagedArtwork } from './order-artwork.mjs';
 import { blobOrderStorage } from './blob-order-storage.mjs';
 import { readBagBackup, writeBagBackup } from './bag-backup.mjs';
-import { purgeDeliveredArtwork } from './order-retention.mjs';
+import { purgeDeliveredArtwork, reserveOrderArtworkFolder } from './order-retention.mjs';
 import { orderNumber, receiptCustomer } from './order-receipt.mjs';
 
 const key = process.env.STRIPE_SECRET_KEY;
@@ -15,7 +15,7 @@ const live = /^(sk|rk)_live_/.test(key ?? '');
 const orderDirectory = process.env.PAWLAROID_ORDER_DIR;
 const automaticTax = process.env.STRIPE_AUTOMATIC_TAX;
 const paymentMethodConfiguration = process.env.STRIPE_PAYMENT_METHOD_CONFIGURATION;
-const checkoutSchema = 'receipt-v1';
+const checkoutSchema = 'receipt-v2';
 const hosted = process.env.VERCEL === '1';
 const blobToken = process.env.BLOB_READ_WRITE_TOKEN;
 const previewUrl = hosted && process.env.VERCEL_ENV !== 'production' && process.env.VERCEL_URL;
@@ -259,14 +259,6 @@ async function createSession(request, policyVersion) {
     'phone_number_collection[enabled]': 'true',
   });
   if (paymentMethodConfiguration) params.set('payment_method_configuration', paymentMethodConfiguration);
-  [['first_name', 'First name'], ['last_name', 'Last name']].forEach(([key, label], index) => {
-    const field = `custom_fields[${index}]`;
-    params.set(field + '[key]', key);
-    params.set(field + '[label][type]', 'custom');
-    params.set(field + '[label][custom]', label);
-    params.set(field + '[type]', 'text');
-    params.set(field + '[optional]', 'false');
-  });
   items.forEach((item, index) => {
     const field = 'line_items[' + index + ']';
     params.set(field + '[quantity]', String(item.quantity));
@@ -325,13 +317,17 @@ async function settleSession(session, paidAt) {
   if (!savedSession) await saveRecord(id, 'session', { id: session.id });
   if (!checkoutSettled(session)) return;
   let payment = await readRecord(id, 'payment');
+  let archive = order.artworkAttempt ? await readRecord(id, 'artwork') : null;
   const batchUnits = payment
     ? payment.batchUnits
     : order.items.reduce((sum, item) => sum + item.quantity, 0);
   if (!payment) {
-    if (order.artworkAttempt && !(await readRecord(id, 'artwork'))) {
-      const items = await archiveArtwork(storage, id, order.artworkAttempt, order.items);
-      await saveRecord(id, 'artwork', { items });
+    const number = orderNumber(paidAt, session.customer_details?.email ?? session.customer_email);
+    if (order.artworkAttempt && !archive) {
+      const { number: reservedNumber, folder } = await reserveOrderArtworkFolder(storage, id, number);
+      const items = await archiveArtwork(storage, folder, order.artworkAttempt, order.items);
+      archive = { items, folder, orderNumber: reservedNumber };
+      if (!await saveRecord(id, 'artwork', archive)) archive = await readRecord(id, 'artwork');
     }
     payment = {
       stripeSession: session.id,
@@ -340,11 +336,13 @@ async function settleSession(session, paidAt) {
       total: session.amount_total,
       currency: session.currency,
       batchUnits,
-      orderNumber: orderNumber(paidAt, session.customer_details?.email ?? session.customer_email),
+      orderNumber: archive?.orderNumber ?? number,
     };
     if (!await saveRecord(id, 'payment', payment)) payment = await readRecord(id, 'payment');
   }
-  if (payment.orderNumber) await storage.writeOnce(`order-numbers/${payment.orderNumber}/${id}`, `checkout/${mode}/${id}/`);
+  if (payment.orderNumber) {
+    await storage.writeOnce(`order-numbers/${payment.orderNumber}/${id}`, `checkout/${mode}/${archive?.folder ?? id}/`);
+  }
   if (batchUnits) await storage.writeOnce(`${batchPrefix}${id}-${batchUnits}`, 'paid');
   if (order.artworkAttempt) await storage.remove([pendingPrefix + id]);
 }
