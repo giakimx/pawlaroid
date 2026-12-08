@@ -3,6 +3,7 @@ import { flashPresetVersion } from './flash-preset.js';
 import { money, product } from './config.js';
 import { artworkBlob, centered, cropFor, drawArtwork, frameFor, frontMockup, mockupPlacement, readPhoto, teePreviewBlob } from './image.js';
 import { load, save } from './storage.js';
+import { mapCheckoutLines } from './checkout-batches.js';
 
 const app = document.querySelector('#app');
 const blankShirt = frontMockup;
@@ -24,7 +25,6 @@ let bitmap;
 let urls = [];
 let queue = Promise.resolve();
 let acknowledgment = null;
-let preparedPreview;
 let preparedUploads;
 let checkoutAttempt;
 let frontMockupWarmed = false;
@@ -98,18 +98,7 @@ async function checkoutJSON(url, options) {
   return result;
 }
 
-async function requestArtworkTicket(attempt, kind, file, version) {
-  const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/heic': 'heic' }[file.type];
-  const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-  const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-  return checkoutJSON('/api/checkout/upload-token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Pawlaroid-Policy': version },
-    body: JSON.stringify({ attempt, kind, extension, digest, size: file.size }),
-  });
-}
-
-async function uploadCheckoutArtwork(attempt, kind, file, version) {
+async function uploadCheckoutArtwork(attempt, kind, file, version, staged) {
   if (!checkoutConfig?.directArtworkUploads) {
     return checkoutJSON(`/api/checkout/artwork?attempt=${attempt}&kind=${kind}`, {
       method: 'PUT',
@@ -118,24 +107,28 @@ async function uploadCheckoutArtwork(attempt, kind, file, version) {
     });
   }
 
-  const { reference, ticket } = await requestArtworkTicket(attempt, kind, file, version);
-  if (ticket) {
-    const { put } = await import('/src/vendor/checkout-upload.js');
-    await put(ticket.pathname, file, {
-      access: 'private', token: ticket.token, contentType: 'application/octet-stream',
-      multipart: file.size > 8 * 1024 * 1024,
+  const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/heic': 'heic' }[file.type];
+  const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+  const key = `${kind}/${digest}.${extension}`;
+  if (!staged.has(key)) {
+    const request = checkoutJSON('/api/checkout/upload-token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Pawlaroid-Policy': version },
+      body: JSON.stringify({ attempt, kind, extension, digest, size: file.size }),
+    }).then(async ({ reference, ticket }) => {
+      if (ticket) {
+        const { put } = await import('/src/vendor/checkout-upload.js');
+        await put(ticket.pathname, file, {
+          access: 'private', token: ticket.token, contentType: 'application/octet-stream',
+          multipart: file.size > 8 * 1024 * 1024,
+        });
+      }
+      return reference;
     });
+    staged.set(key, request);
   }
-  return reference;
-}
-
-async function prepareTeePreviews(cart) {
-  const shirt = new Image();
-  shirt.src = blankShirt;
-  await shirt.decode();
-  const previews = [];
-  for (const item of cart) previews.push(await teePreviewBlob(item, shirt));
-  return previews;
+  return staged.get(key);
 }
 
 function getCheckoutAttempt() {
@@ -147,9 +140,6 @@ function getCheckoutAttempt() {
 
 function warmCheckout(cart, version) {
   if (!cart.length || cart.length > 10 || cart.some(item => !item.source?.original)) return;
-  if (preparedPreview?.cart !== cart) {
-    preparedPreview = { cart, images: prepareTeePreviews(cart).catch(() => null) };
-  }
   if (!checkoutConfig.directArtworkUploads) return;
   const attempt = getCheckoutAttempt();
   if (preparedUploads?.cart === cart && preparedUploads.attempt === attempt &&
@@ -164,21 +154,23 @@ async function stageOrderFiles(cart, attempt, version) {
   if (cart.some(item => !item.source?.original)) {
     throw new Error('Edit each older design and upload its original photo again before checking out.');
   }
-  const thumbnails = (preparedPreview?.cart === cart && await preparedPreview.images)
-    || await prepareTeePreviews(cart);
-  const items = [];
-  for (const [index, { size, orientation, quantity, source, artwork }] of cart.entries()) {
+  const shirt = new Image();
+  shirt.src = blankShirt;
+  const shirtReady = shirt.decode();
+  const staged = new Map();
+  return mapCheckoutLines(cart, async item => {
+    const { size, orientation, quantity, source, artwork } = item;
     const uploads = await Promise.allSettled([
-      uploadCheckoutArtwork(attempt, 'original', source.original, version),
-      uploadCheckoutArtwork(attempt, 'print', artwork, version),
-      uploadCheckoutArtwork(attempt, 'preview', thumbnails[index], version),
+      uploadCheckoutArtwork(attempt, 'original', source.original, version, staged),
+      uploadCheckoutArtwork(attempt, 'print', artwork, version, staged),
+      shirtReady.then(() => teePreviewBlob(item, shirt))
+        .then(preview => uploadCheckoutArtwork(attempt, 'preview', preview, version, staged)),
     ]);
     const failure = uploads.find(result => result.status === 'rejected');
     if (failure) throw failure.reason;
     const [original, print, preview] = uploads.map(result => result.value);
-    items.push({ size, orientation, quantity, original, print, preview });
-  }
-  return items;
+    return { size, orientation, quantity, original, print, preview };
+  });
 }
 
 async function submitOrderFiles(attempt, endpoint) {
@@ -563,10 +555,8 @@ function cart() {
     <aside class="summary"><h2>Order summary</h2>
       ${orderTotals(subtotal(state.cart))}
       <p class="fine muted">${checkoutUnavailable() ? 'Online checkout is coming soon.' : shippingCheckoutNote()}</p>
-      ${storesOrderFiles() ? '<p class="fine">Your original photo and print file are saved privately with your order.</p>' : ''}
       ${checkoutConfig?.checkoutMode === 'test' ? '<p class="fine">Stripe test mode. No real payment is collected.</p>' : ''}
       <div class="checkout-policies">
-        ${stripeActive() && checkoutConfig.directArtworkUploads ? '<p>Checking the box temporarily uploads your design files to prepare checkout.</p>' : ''}
         <label class="policy-acknowledgment">
           <input type="checkbox" id="policy-acknowledgment" ${hasAcknowledgedPolicies() ? 'checked' : ''} ${policyContent ? '' : 'disabled'}>
           <span>I agree to the ${link('Terms &amp; Conditions', policyUrl('terms-and-conditions'))} and acknowledge the ${link('sales policy', policyUrl('returns-refunds'))}.</span>

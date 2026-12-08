@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { link, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { product } from './src/config.js';
+import { mapCheckoutLines } from './src/checkout-batches.js';
 import { dimensions, frameFor, isHeif } from './src/image.js';
 
 export const attemptPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -18,9 +19,11 @@ async function storeOnce(path, bytes) {
   const temporary = path + '.' + randomUUID() + '.tmp';
   try {
     await writeFile(temporary, bytes, { flag: 'wx', mode: 0o600, flush: true });
-    await link(temporary, path).catch(error => {
-      if (error.code !== 'EEXIST') throw error;
-    });
+    await link(temporary, path);
+    return true;
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    return false;
   } finally {
     await unlink(temporary).catch(() => {});
   }
@@ -150,8 +153,7 @@ function preparePrint(png, orientation) {
 }
 
 export async function archiveArtwork(storage, id, attempt, items) {
-  const archived = [];
-  for (const [index, { original, print, preview, ...item }] of items.entries()) {
+  return mapCheckoutLines(items, async ({ original, print, preview, ...item }, index) => {
     const prefix = 'line-' + String(index + 1).padStart(2, '0');
     const originalPath = id + '/' + prefix + '-original.' + original.extension;
     const printPath = id + '/' + prefix + '-print.png';
@@ -170,12 +172,11 @@ export async function archiveArtwork(storage, id, attempt, items) {
       storage.writeOnce(printPath, bytes),
       storage.writeOnce(previewPath, previewBytes),
     ]);
-    archived.push({
+    return {
       ...item,
       original: { ...original, path: originalPath },
       print: { ...printDimensions, path: printPath, digest: digestOf(bytes) },
       preview: { path: previewPath, width: product.mockup.archivePixels, height: product.mockup.archivePixels },
-    });
-  }
-  return archived;
+    };
+  });
 }

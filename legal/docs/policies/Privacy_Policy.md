@@ -33,6 +33,8 @@ Your original photo and customization draft may be stored locally in your browse
 
 If browser storage cannot save your bag, we keep a private backup of its photos and designs for up to two days so you can recover it in the same browser.
 
+When you acknowledge the policies in your bag, we temporarily upload your design files to private storage to prepare checkout. We save the original photo and print artwork privately with your order.
+
 We do not sell customer-uploaded photos or use them for public advertising, promotional content or AI training without separate explicit permission. We aim to retain photos and artwork only as long as needed for the purposes described here, subject to necessary support, legal and security obligations.
 
 <!-- RETENTION_DETAILS: before launch, replace the preceding general retention language with verified original-photo, abandoned-draft/upload, paid-artwork and vendor/back-up retention periods; disclose local storage behavior and how customers can clear it. -->

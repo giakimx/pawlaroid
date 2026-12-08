@@ -39,9 +39,11 @@ export function blobOrderStorage(token, mode) {
     async writeOnce(path, content) {
       try {
         await put(key(path), content, { ...options, addRandomSuffix: false, allowOverwrite: false });
+        return true;
       } catch (error) {
         // Another request may have already stored this immutable order file.
         if (!(error instanceof BlobError) || !await exists(path)) throw error;
+        return false;
       }
     },
     async uploadTicket(path, size) {

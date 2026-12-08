@@ -86,8 +86,8 @@ async function readRecord(id, type) {
   return bytes ? JSON.parse(bytes) : null;
 }
 
-async function saveRecord(id, type, record) {
-  await storage.writeOnce(id + '.' + type + '.json', JSON.stringify(record, null, 2));
+function saveRecord(id, type, record) {
+  return storage.writeOnce(id + '.' + type + '.json', JSON.stringify(record, null, 2));
 }
 
 function validateItem(item) {
@@ -184,7 +184,7 @@ async function prepareOrder(request, policyVersion) {
   const lineIdentities = items.map(({ preview, ...line }) => line);
   const id = createHash('sha256').update(JSON.stringify([input.attempt, mode, policyVersion, currency, lineIdentities, product.shipping.country, shipping])).digest('hex');
   const existing = await readRecord(id, 'order');
-  if (existing) return existing;
+  if (existing) return { order: existing, created: false };
   if (items.some(item => !item.preview)) {
     throw new CheckoutError(409, 'Reload the cart to include the tee preview, then try again.');
   }
@@ -193,14 +193,14 @@ async function prepareOrder(request, policyVersion) {
     items: await archiveArtwork(storage, id, input.attempt, items),
     policyAcknowledgment: { version: policyVersion, acceptedAt: new Date().toISOString() },
   };
-  await saveRecord(id, 'order', order);
-  return readRecord(id, 'order');
+  const created = await saveRecord(id, 'order', order);
+  return { order: created ? order : await readRecord(id, 'order'), created };
 }
 
 async function createSession(request, policyVersion) {
-  const order = await prepareOrder(request, policyVersion);
+  const { order, created } = await prepareOrder(request, policyVersion);
   const { id, currency, items, shipping } = order;
-  const previous = await readRecord(id, 'session');
+  const previous = created ? null : await readRecord(id, 'session');
   if (previous) {
     const session = await stripe('/' + previous.id);
     if (session.status === 'open') return { url: session.url, id };
@@ -314,7 +314,7 @@ export async function checkoutRequest(request, response, url, policyVersion) {
       return json(response, 200, await uploadArtwork(request, url, policyVersion));
     }
     if (storage && !key && request.method === 'POST' && url.pathname === '/api/checkout/demo-order') {
-      const order = await prepareOrder(request, policyVersion);
+      const { order } = await prepareOrder(request, policyVersion);
       return json(response, 200, { id: 'DEMO-' + order.id.slice(0, 8).toUpperCase(), archiveId: order.id });
     }
     if (!stripeReady) throw new CheckoutError(404, 'Stripe checkout is unavailable.');
