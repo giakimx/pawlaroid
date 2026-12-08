@@ -73,17 +73,16 @@ async function requestArtworkTicket(attempt, kind, file, version) {
   });
 }
 
-async function uploadCheckoutArtwork(attempt, kind, file, prepared) {
+async function uploadCheckoutArtwork(attempt, kind, file, version) {
   if (!policyContent?.directArtworkUploads) {
     return checkoutJSON(`/api/checkout/artwork?attempt=${attempt}&kind=${kind}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/octet-stream', 'X-Pawlaroid-Policy': acknowledgment.version },
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Pawlaroid-Policy': version },
       body: file,
     });
   }
 
-  const { reference, ticket } = (prepared && await prepared)
-    ?? await requestArtworkTicket(attempt, kind, file, acknowledgment.version);
+  const { reference, ticket } = await requestArtworkTicket(attempt, kind, file, version);
   if (ticket) {
     const { put } = await import('/src/vendor/checkout-upload.js');
     await put(ticket.pathname, file, {
@@ -119,45 +118,44 @@ function warmCheckout(cart, version) {
   const attempt = getCheckoutAttempt();
   if (preparedUploads?.cart === cart && preparedUploads.attempt === attempt &&
       Date.now() - preparedUploads.created < 8 * 60_000) return;
-  // Prepare signed upload URLs after acknowledgment. Photos transfer only after Checkout is clicked.
-  const images = preparedPreview.images;
-  const tickets = cart.map((item, index) => ({
-    original: requestArtworkTicket(attempt, 'original', item.source.original, version).catch(() => null),
-    print: requestArtworkTicket(attempt, 'print', item.artwork, version).catch(() => null),
-    preview: images.then(previews => previews
-      ? requestArtworkTicket(attempt, 'preview', previews[index], version) : null).catch(() => null),
-  }));
-  preparedUploads = { cart, attempt, tickets, created: Date.now() };
-  void import('/src/vendor/checkout-upload.js').catch(() => {});
+  // Stage temporary files after acknowledgment. The Checkout button still creates the Stripe session.
+  const files = stageOrderFiles(cart, attempt, version).catch(() => null);
+  preparedUploads = { cart, attempt, files, created: Date.now() };
 }
 
-async function submitOrderFiles(attempt, endpoint) {
-  if (state.cart.length > 10) throw new Error('Checkout supports up to 10 different designs per order.');
-  if (state.cart.some(item => !item.source?.original)) {
+async function stageOrderFiles(cart, attempt, version) {
+  if (cart.length > 10) throw new Error('Checkout supports up to 10 different designs per order.');
+  if (cart.some(item => !item.source?.original)) {
     throw new Error('Edit each older design and upload its original photo again before checking out.');
   }
-  const cart = state.cart;
   const thumbnails = (preparedPreview?.cart === cart && await preparedPreview.images)
     || await prepareTeePreviews(cart);
-  const tickets = preparedUploads?.cart === cart && preparedUploads.attempt === attempt &&
-    Date.now() - preparedUploads.created < 8 * 60_000 ? preparedUploads.tickets : [];
-  preparedUploads = null;
   const items = [];
   for (const [index, { size, orientation, quantity, source, artwork }] of cart.entries()) {
     const uploads = await Promise.allSettled([
-      uploadCheckoutArtwork(attempt, 'original', source.original, tickets[index]?.original),
-      uploadCheckoutArtwork(attempt, 'print', artwork, tickets[index]?.print),
-      uploadCheckoutArtwork(attempt, 'preview', thumbnails[index], tickets[index]?.preview),
+      uploadCheckoutArtwork(attempt, 'original', source.original, version),
+      uploadCheckoutArtwork(attempt, 'print', artwork, version),
+      uploadCheckoutArtwork(attempt, 'preview', thumbnails[index], version),
     ]);
     const failure = uploads.find(result => result.status === 'rejected');
     if (failure) throw failure.reason;
     const [original, print, preview] = uploads.map(result => result.value);
     items.push({ size, orientation, quantity, original, print, preview });
   }
+  return items;
+}
+
+async function submitOrderFiles(attempt, endpoint) {
+  const cart = state.cart;
+  const { version } = acknowledgment;
+  const prepared = preparedUploads?.cart === cart && preparedUploads.attempt === attempt &&
+    Date.now() - preparedUploads.created < 8 * 60_000 ? preparedUploads.files : null;
+  preparedUploads = null;
+  const items = await prepared || await stageOrderFiles(cart, attempt, version);
   return checkoutJSON(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ items, attempt, accepted: true, version: acknowledgment.version }),
+    body: JSON.stringify({ items, attempt, accepted: true, version }),
   });
 }
 
@@ -532,6 +530,7 @@ function cart() {
       ${storesOrderFiles ? '<p class="fine">Your original photo and print file are saved privately with your order.</p>' : ''}
       ${policyContent?.checkoutMode === 'test' ? '<p class="fine">Stripe test mode. No real payment is collected.</p>' : ''}
       <div class="checkout-policies">
+        ${stripeActive && policyContent.directArtworkUploads ? '<p>Checking the box temporarily uploads your design files to prepare checkout.</p>' : ''}
         <label class="policy-acknowledgment">
           <input type="checkbox" id="policy-acknowledgment" ${hasAcknowledgedPolicies() ? 'checked' : ''} ${policyContent ? '' : 'disabled'}>
           <span>I agree to the ${link('Terms &amp; Conditions', policyUrl('terms-and-conditions'))} and acknowledge the ${link('sales policy', policyUrl('returns-refunds'))}.</span>
