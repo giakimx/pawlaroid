@@ -3,11 +3,12 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { product } from './src/config.js';
 import { mapCheckoutLines } from './src/checkout-batches.js';
-import { archiveArtwork, artworkReference, attemptPattern, filesystemOrderStorage, InvalidArtwork, maxArtworkBytes, stageArtwork, stagedArtworkPaths, stagePath, validateStagedArtwork } from './order-artwork.mjs';
+import { archiveArtwork, artworkReference, attemptPattern, designNumber, filesystemOrderStorage, InvalidArtwork, maxArtworkBytes, stageArtwork, stagedArtworkPaths, stagePath, validateStagedArtwork } from './order-artwork.mjs';
 import { blobOrderStorage } from './blob-order-storage.mjs';
 import { readBagBackup, writeBagBackup } from './bag-backup.mjs';
 import { purgeDeliveredArtwork, reserveOrderArtworkFolder } from './order-retention.mjs';
 import { orderNumber, receiptCustomer } from './order-receipt.mjs';
+import { saveFulfillmentSheet } from './fulfillment-sheet.mjs';
 
 const key = process.env.STRIPE_SECRET_KEY;
 const secret = process.env.STRIPE_WEBHOOK_SECRET;
@@ -15,7 +16,7 @@ const live = /^(sk|rk)_live_/.test(key ?? '');
 const orderDirectory = process.env.PAWLAROID_ORDER_DIR;
 const automaticTax = process.env.STRIPE_AUTOMATIC_TAX;
 const paymentMethodConfiguration = process.env.STRIPE_PAYMENT_METHOD_CONFIGURATION;
-const checkoutSchema = 'receipt-v2';
+const checkoutSchema = 'receipt-v3';
 const hosted = process.env.VERCEL === '1';
 const blobToken = process.env.BLOB_READ_WRITE_TOKEN;
 const previewUrl = hosted && process.env.VERCEL_ENV !== 'production' && process.env.VERCEL_URL;
@@ -247,6 +248,7 @@ async function createSession(request, policyVersion) {
     cancel_url: origin + '/cart',
     client_reference_id: id,
     'metadata[pawlaroid_checkout_schema]': checkoutSchema,
+    'metadata[pawlaroid_fulfillment_sheet]': '1',
     'payment_intent_data[metadata][pawlaroid_order]': id,
     'automatic_tax[enabled]': automaticTax,
     'adaptive_pricing[enabled]': 'false',
@@ -265,7 +267,7 @@ async function createSession(request, policyVersion) {
     params.set(field + '[price_data][currency]', currency);
     params.set(field + '[price_data][unit_amount]', String(item.unitPrice));
     params.set(field + '[price_data][product_data][name]', product.name);
-    params.set(field + '[price_data][product_data][description]', item.color + ' · Size ' + item.size + ' · ' + item.orientation);
+    params.set(field + '[price_data][product_data][description]', `Design ${designNumber(index)} · ${item.color} · Size ${item.size} · ${item.orientation}`);
   });
   const session = await stripe('', {
     method: 'POST', body: params, headers: { 'Idempotency-Key': id },
@@ -344,6 +346,9 @@ async function settleSession(session, paidAt) {
     await storage.writeOnce(`order-numbers/${payment.orderNumber}/${id}`, `checkout/${mode}/${archive?.folder ?? id}/`);
   }
   if (batchUnits) await storage.writeOnce(`${batchPrefix}${id}-${batchUnits}`, 'paid');
+  if (session.metadata?.pawlaroid_fulfillment_sheet === '1' && archive && !(await readRecord(id, 'artwork-purged'))) {
+    await saveFulfillmentSheet(storage, archive.folder ?? id, payment.orderNumber, archive.items);
+  }
   if (order.artworkAttempt) await storage.remove([pendingPrefix + id]);
 }
 

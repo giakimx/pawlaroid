@@ -1,3 +1,5 @@
+import { fulfillmentSheetFilename } from './fulfillment-sheet.mjs';
+
 export const orderIdPattern = /^[a-f0-9]{64}$/;
 const retentionDays = 60;
 const day = 86_400_000;
@@ -18,7 +20,7 @@ export async function orderArtworkPaths(storage, id) {
     throw new Error('Invalid saved artwork folder.');
   }
   const prefix = (archive?.folder ?? id) + '/';
-  return (await storage.listNames(prefix)).filter(name => filename.test(name)).map(name => prefix + name);
+  return (await storage.listNames(prefix)).filter(name => filename.test(name) || name === fulfillmentSheetFilename).map(name => prefix + name);
 }
 
 export async function reserveOrderArtworkFolder(storage, id, proposedNumber) {

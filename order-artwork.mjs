@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { link, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
+import { access, link, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { product } from './src/config.js';
 import { mapCheckoutLines } from './src/checkout-batches.js';
@@ -13,6 +13,7 @@ export class InvalidArtwork extends Error {}
 
 const digestOf = bytes => createHash('sha256').update(bytes).digest('hex');
 export const maxArtworkBytes = kind => ({ original: product.upload.bytes, print: 8 * 1024 * 1024, preview: 2 * 1024 * 1024 })[kind];
+export const designNumber = index => String(index + 1).padStart(2, '0');
 
 async function storeOnce(path, bytes) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -75,6 +76,15 @@ async function linkFile(source, destination) {
 
 export function filesystemOrderStorage(directory) {
   return {
+    async has(path) {
+      try {
+        await access(join(directory, path));
+        return true;
+      } catch (error) {
+        if (error.code === 'ENOENT') return false;
+        throw error;
+      }
+    },
     async listNames(prefix) {
       try {
         return await readdir(join(directory, prefix));
@@ -185,7 +195,7 @@ export async function validateStagedArtwork(storage, attempt, items) {
 
 export async function archiveArtwork(storage, folder, attempt, items) {
   return mapCheckoutLines(items, async ({ original, print, preview, ...item }, index) => {
-    const prefix = 'line-' + String(index + 1).padStart(2, '0');
+    const prefix = 'line-' + designNumber(index);
     const originalPath = folder + '/' + prefix + '-original.' + original.extension;
     const printPath = folder + '/' + prefix + '-print.png';
     const previewPath = folder + '/' + prefix + '-preview.png';

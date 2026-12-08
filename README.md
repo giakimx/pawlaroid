@@ -47,6 +47,8 @@ Acknowledging the policies in the bag starts a private temporary upload of the t
 
 For manual fulfillment, match the order ID to its `.payment.json` and send the corresponding print PNG and variant details to the supplier. Use the Stripe session for shipping details. A stored order record alone does not indicate payment. Original uploads can contain location or other photo metadata, so keep them private unless the supplier specifically needs the original. Older cart designs need the original photo uploaded again because the editor did not always keep it.
 
+For new orders, download `fulfillment-sheet.html` from the artwork folder and open it in a browser. The sheet works offline and shows a tee thumbnail, size, orientation, quantity, and exact print filename for each design. The numbered rows match the design labels in Stripe Checkout. The sheet is written after confirmed payment and archival, and is deleted with the other artwork when its retention period ends.
+
 The customer receipt shows an order number based on the confirmed payment minute in Detroit time and the first three letters of the customer’s email address. Production artwork for new orders goes directly in `checkout/live/<order number>/`. If two orders share a number, subsequent orders use a subfolder named after their internal ID. The lookup in `checkout/live/order-numbers/<order number>/` gives the exact artwork path for each indexed order, including orders archived before the folder naming change. The receipt fetches contact details from Stripe and requires the original Checkout Session credential to read those details or the preview images.
 
 ### Storage and hosting

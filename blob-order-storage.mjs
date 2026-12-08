@@ -16,6 +16,7 @@ export function blobOrderStorage(token, mode) {
   }
 
   return {
+    async has(path) { return Boolean(await exists(path)); },
     async listNames(prefix) {
       const names = [];
       let cursor;
