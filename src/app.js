@@ -155,8 +155,9 @@ function link(label, href, classes = '', extra = '') {
 
 function header() {
   const count = state.cart.reduce((sum, item) => sum + item.quantity, 0);
+  const shippingAnnouncement = `Free shipping to U.S. over ${money(product.shipping.freeOver).replace(/\.00$/, '')}`;
   return `<div class="site-masthead">
-    ${designDemo ? '' : `<p class="shipping-banner">Free shipping to U.S. over ${money(product.shipping.freeOver).replace(/\.00$/, '')}</p>`}
+    ${designDemo ? '' : link(shippingAnnouncement, createUrl(1, null), 'shipping-banner', `data-restart aria-label="${shippingAnnouncement}. Start a new shirt"`)}
     <header class="site-header">
       ${link('<img src="/assets/logos/logo-black.svg" alt="Pawlaroid home" width="146" height="35">', '/', 'brand', 'data-restart')}
       ${designDemo ? '' : action(`${bag}<span>Bag <span aria-hidden="true">·</span> <span class="bag-count">${count}</span></span>`, 'open-bag', 'bag-link', 'aria-haspopup="dialog" aria-controls="bag-drawer"')}
