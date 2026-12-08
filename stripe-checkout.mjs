@@ -204,6 +204,7 @@ async function prepareOrder(request, policyVersion) {
   }
   const order = {
     id, currency, livemode: live, checkoutMode: mode, subtotal, shipping,
+    ...(confirmationTransport ? { notifyFulfillment: true } : {}),
     ...(key ? { artworkAttempt: input.attempt, items } : { items: await archiveArtwork(storage, id, input.attempt, items) }),
     policyAcknowledgment: { version: policyVersion, acceptedAt: new Date().toISOString() },
   };
@@ -350,12 +351,14 @@ async function settleSession(session, paidAt) {
     await storage.writeOnce(`order-numbers/${payment.orderNumber}/${id}`, `checkout/${mode}/${archive?.folder ?? id}/`);
   }
   if (batchUnits) await storage.writeOnce(`${batchPrefix}${id}-${batchUnits}`, 'paid');
-  if (session.metadata?.pawlaroid_fulfillment_sheet === '1' && archive && !(await readRecord(id, 'artwork-purged'))) {
+  const artworkReady = session.metadata?.pawlaroid_fulfillment_sheet === '1' && archive && !(await readRecord(id, 'artwork-purged'));
+  if (artworkReady) {
     await saveFulfillmentSheet(storage, archive.folder ?? id, payment.orderNumber, archive.items);
   }
   if (confirmationTransport && session.metadata?.pawlaroid_customer_confirmation === '1') {
     const sent = await sendOrderConfirmation(storage, confirmationTransport, id,
-      buildOrderReceipt(order, payment, session), receiptUrl(id, session.id), archive?.items ?? order.items);
+      buildOrderReceipt(order, payment, session), receiptUrl(id, session.id), archive?.items ?? order.items,
+      order.notifyFulfillment && artworkReady ? archive.folder ?? id : null);
     if (!sent) return;
   }
   if (order.artworkAttempt) await storage.remove([pendingPrefix + id]);

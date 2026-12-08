@@ -6,6 +6,8 @@ import { money, product } from './src/config.js';
 
 const sender = 'hey.pawlaroid@gmail.com';
 const addressPattern = /^[^\s<>()\[\],;:"\\@]+@[^\s<>()\[\],;:"\\@]+$/u;
+const stripePayments = 'https://dashboard.stripe.com/acct_1UkCbfPrpbAZw2mt/payments';
+const productionImages = 'https://vercel.com/giakimx-6477s-projects/pawlaroid/stores/blob/store_m8ovW5H0hNd7bRIf/manage-blobs?directory=checkout%2Flive';
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, character => ({
@@ -13,8 +15,9 @@ function escapeHtml(value) {
   })[character]);
 }
 
-export function confirmationMessage(id, receipt, receiptUrl, thumbnails = []) {
-  const title = receipt.total === 0 ? 'Order confirmed' : 'Payment received';
+export function confirmationMessage(id, receipt, receiptUrl, thumbnails = [], fulfillmentFolder = null) {
+  const confirmationTitle = receipt.total === 0 ? 'Order confirmed' : 'Payment received';
+  const title = fulfillmentFolder ? 'New order ready for production' : confirmationTitle;
   const attachments = [];
   const lines = receipt.items.map(({ size, orientation, quantity, color, unitPrice }, index) => {
     const number = designNumber(index);
@@ -34,7 +37,13 @@ export function confirmationMessage(id, receipt, receiptUrl, thumbnails = []) {
     ['Tax', receipt.tax === null ? 'Included' : money(receipt.tax)],
     ['Order total', money(receipt.total)],
   ];
-  const next = 'We’ll process your order within one business day and email you when it ships. Please allow at least two weeks for personalization and delivery.';
+  const next = fulfillmentFolder
+    ? `Open ${fulfillmentFolder}/ in Production images to find the artwork and fulfillment sheet.`
+    : 'We’ll process your order within one business day and email you when it ships. Please allow at least two weeks for personalization and delivery.';
+  const links = fulfillmentFolder
+    ? [['Stripe payment', stripePayments], ['Production images', productionImages]]
+    : [['View your order', receiptUrl]];
+  const support = fulfillmentFolder ? '' : `Questions? Reply to this email or contact <a href="mailto:${sender}" style="color:#191815">${sender}</a>.`;
   const html = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0;color:#191815;background:#fff;font:16px/1.5 Arial,sans-serif">
     <div style="max-width:600px;margin:0 auto;padding:32px 20px">
       <p style="margin:0 0 20px;font-weight:bold">Pawlaroid</p>
@@ -49,18 +58,20 @@ export function confirmationMessage(id, receipt, receiptUrl, thumbnails = []) {
         }).join('')}
       </table>
       <p style="margin:24px 0">${escapeHtml(next)}</p>
-      <p><a href="${escapeHtml(receiptUrl)}" style="display:inline-block;padding:13px 19px;background:#080a25;color:#fff;text-decoration:none;font-weight:bold">View your order</a></p>
-      <p>Questions? Reply to this email or contact <a href="mailto:${sender}" style="color:#191815">${sender}</a>.</p>
+      <p>${links.map(([label, url]) => `<a href="${escapeHtml(url)}" style="display:inline-block;${fulfillmentFolder ? 'margin:0 8px 8px 0;' : ''}padding:13px 19px;background:#080a25;color:#fff;text-decoration:none;font-weight:bold">${label}</a>`).join(' ')}</p>
+      ${support ? `<p>${support}</p>` : ''}
     </div></body></html>`;
   return {
     from: { name: 'Pawlaroid', address: sender },
-    to: { address: receipt.customer.email, name: '' },
+    to: { address: fulfillmentFolder ? sender : receipt.customer.email, name: '' },
     replyTo: sender,
-    messageId: `<order-${id}@pawlaroid.co>`,
-    subject: `${title} for Pawlaroid order #${receipt.number}`,
+    messageId: `<${fulfillmentFolder ? 'fulfillment' : 'order'}-${id}@pawlaroid.co>`,
+    subject: fulfillmentFolder ? `Pawlaroid order #${receipt.number} is ready for production` : `${title} for Pawlaroid order #${receipt.number}`,
     text: [title + '!', `Order number #${receipt.number}`, '', 'Order summary',
       ...lines.map(line => `${product.name} · ${line.details} · ${line.price}`), '',
-      ...totals.map(([label, value]) => `${label} ${value}`), '', next, '', `View your order: ${receiptUrl}`, '', `Questions? ${sender}`].join('\n'),
+      ...totals.map(([label, value]) => `${label} ${value}`), '', next, '',
+      ...links.map(([label, url]) => `${label}: ${url}`),
+      ...(fulfillmentFolder ? [] : ['', `Questions? ${sender}`])].join('\n'),
     html,
     attachments,
   };
@@ -75,14 +86,27 @@ export function gmailTransport(password) {
   });
 }
 
-export async function sendOrderConfirmation(storage, transport, id, receipt, receiptUrl, artworkItems = []) {
-  if (!addressPattern.test(receipt.customer.email ?? '')) throw new Error('Checkout is missing a valid confirmation email address.');
-  const sent = `customer-confirmation/${id}.sent.json`;
+async function sendOnce(storage, transport, id, type, message) {
+  const sent = `${type}/${id}.sent.json`;
   if (await storage.has(sent)) return true;
-  const claim = `customer-confirmation/${id}.claim.json`;
+  const claim = `${type}/${id}.claim.json`;
   if (!await storage.writeOnce(claim, JSON.stringify({ startedAt: new Date().toISOString() }))) return false;
 
-  const thumbnails = await mapCheckoutLines(artworkItems, async (item, index) => {
+  try {
+    await transport.sendMail(await message());
+  } catch (error) {
+    // Explicit rejection or failure before SMTP DATA is safe to retry. Keep the claim if Gmail may have accepted the message.
+    if (error.responseCode >= 400 || ['CONN', 'EHLO', 'HELO', 'STARTTLS', 'AUTH', 'MAIL FROM', 'RCPT TO'].includes(error.command)) {
+      await storage.remove([claim]);
+    }
+    throw new Error(`Gmail ${type} failed for order ${id} (${error.code ?? 'unknown SMTP error'}).`);
+  }
+  await storage.writeOnce(sent, JSON.stringify({ sentAt: new Date().toISOString() }));
+  return true;
+}
+
+function readThumbnails(storage, id, artworkItems) {
+  return mapCheckoutLines(artworkItems, async (item, index) => {
     if (!item.preview?.path) return null;
     try {
       const bytes = await storage.read(item.preview.path, maxArtworkBytes('preview'));
@@ -94,15 +118,21 @@ export async function sendOrderConfirmation(storage, transport, id, receipt, rec
       return null;
     }
   });
-  try {
-    await transport.sendMail(confirmationMessage(id, receipt, receiptUrl, thumbnails));
-  } catch (error) {
-    // Explicit rejection or failure before SMTP DATA is safe to retry. Keep the claim if Gmail may have accepted the message.
-    if (error.responseCode >= 400 || ['CONN', 'EHLO', 'HELO', 'STARTTLS', 'AUTH', 'MAIL FROM', 'RCPT TO'].includes(error.command)) {
-      await storage.remove([claim]);
-    }
-    throw new Error(`Gmail confirmation failed for order ${id} (${error.code ?? 'unknown SMTP error'}).`);
+}
+
+export async function sendOrderConfirmation(storage, transport, id, receipt, receiptUrl, artworkItems = [], fulfillmentFolder = null) {
+  let thumbnails;
+  const makeMessage = async folder => confirmationMessage(id, receipt, receiptUrl,
+    await (thumbnails ??= readThumbnails(storage, id, artworkItems)), folder);
+  const deliveries = [addressPattern.test(receipt.customer.email ?? '')
+    ? sendOnce(storage, transport, id, 'customer-confirmation', makeMessage)
+    : Promise.reject(new Error('Checkout is missing a valid confirmation email address.'))];
+  if (fulfillmentFolder) {
+    deliveries.push(sendOnce(storage, transport, id, 'fulfillment-notification', () => makeMessage(fulfillmentFolder)));
   }
-  await storage.writeOnce(sent, JSON.stringify({ sentAt: new Date().toISOString() }));
-  return true;
+  const results = await Promise.allSettled(deliveries);
+  for (const result of results) {
+    if (result.status === 'rejected') throw result.reason;
+  }
+  return results.every(result => result.value);
 }

@@ -68,6 +68,41 @@ test('confirmation sends once, retries SMTP rejection, and keeps ambiguous sends
   assert.equal(attempts, 4);
 });
 
+test('fulfillment email shares the order summary and retries independently of the customer confirmation', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'pawlaroid-fulfillment-email-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const storage = filesystemOrderStorage(directory);
+  const messages = [];
+  const transport = {
+    async sendMail(message) {
+      messages.push(message);
+      if (message.to.address === 'hey.pawlaroid@gmail.com' && messages.filter(entry => entry.to.address === message.to.address).length === 1) {
+        throw Object.assign(new Error('Temporary rejection'), { responseCode: 451, code: 'EMESSAGE' });
+      }
+    },
+  };
+  const deliver = () => sendOrderConfirmation(storage, transport, id, receipt, receiptUrl, [], receipt.number);
+  await assert.rejects(deliver, /fulfillment-notification.*EMESSAGE/);
+  assert.equal(await deliver(), true);
+  assert.equal(await deliver(), true);
+
+  const customer = messages.filter(message => message.to.address === 'customer@example.com');
+  const owner = messages.filter(message => message.to.address === 'hey.pawlaroid@gmail.com');
+  assert.equal(customer.length, 1);
+  assert.equal(owner.length, 2);
+  assert.notEqual(customer[0].messageId, owner[1].messageId);
+  assert.equal(owner[0].messageId, owner[1].messageId);
+  assert.doesNotMatch(customer[0].html, /dashboard\.stripe\.com|manage-blobs/);
+  for (const body of [owner[1].html, owner[1].text]) {
+    assert.match(body, /2612081619-gig\//);
+    assert.match(body, /Qty 2/);
+    assert.match(body, /\$63\.99/);
+    assert.match(body, /https:\/\/dashboard\.stripe\.com\/acct_1UkCbfPrpbAZw2mt\/payments/);
+    assert.match(body, /manage-blobs\?directory=checkout%2Flive/);
+    assert.doesNotMatch(body, /cs_test_sample|Private Street|3135550100/);
+  }
+});
+
 test('archives supply an inline thumbnail for each matching design, even when another preview is missing', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'pawlaroid-confirmation-previews-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -79,10 +114,12 @@ test('archives supply an inline thumbnail for each matching design, even when an
 
   const items = [receipt.items[0], { ...receipt.items[0], quantity: 1 }, { ...receipt.items[0], quantity: 3 }];
   const artwork = ['01', '02', '03'].map(number => ({ preview: { path: `line-${number}-preview.png` } }));
-  let message;
-  const capture = { async sendMail(options) { message = options; } };
-  assert.equal(await sendOrderConfirmation(storage, capture, id, { ...receipt, items }, receiptUrl, artwork), true);
+  const messages = new Map();
+  const capture = { async sendMail(options) { messages.set(options.to.address, options); } };
+  assert.equal(await sendOrderConfirmation(storage, capture, id, { ...receipt, items }, receiptUrl, artwork, receipt.number), true);
+  const message = messages.get('customer@example.com');
   assert.deepEqual(message.attachments.map(({ filename }) => filename), ['design-01-preview.jpg', 'design-03-preview.jpg']);
+  assert.deepEqual(messages.get('hey.pawlaroid@gmail.com').attachments, message.attachments);
   const rows = [...message.html.matchAll(/<tr>(<td style="padding:12px 16px;border-bottom:[\s\S]*?<\/table><\/td>)/g)];
   assert.match(rows[0][1], /cid:tee-preview-01@pawlaroid\.co[\s\S]*Qty 2/);
   assert.doesNotMatch(rows[1][1], /cid:/);
