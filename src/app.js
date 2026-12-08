@@ -142,11 +142,11 @@ function warmCheckout(cart, version) {
   if (!cart.length || cart.length > 10 || cart.some(item => !item.source?.original)) return;
   if (!checkoutConfig.directArtworkUploads) return;
   const attempt = getCheckoutAttempt();
-  if (preparedUploads?.cart === cart && preparedUploads.attempt === attempt &&
+  if (preparedUploads?.cart === cart && preparedUploads.attempt === attempt && preparedUploads.version === version &&
       Date.now() - preparedUploads.created < 8 * 60_000) return;
-  // Stage temporary files after acknowledgment. The Checkout button still creates the Stripe session.
+  // Saving a design starts private uploads. Checkout still requires policy acknowledgment.
   const files = stageOrderFiles(cart, attempt, version).catch(() => null);
-  preparedUploads = { cart, attempt, files, created: Date.now() };
+  preparedUploads = { cart, attempt, version, files, created: Date.now() };
 }
 
 async function stageOrderFiles(cart, attempt, version) {
@@ -176,7 +176,7 @@ async function stageOrderFiles(cart, attempt, version) {
 async function submitOrderFiles(attempt, endpoint) {
   const cart = state.cart;
   const { version } = acknowledgment;
-  const prepared = preparedUploads?.cart === cart && preparedUploads.attempt === attempt &&
+  const prepared = preparedUploads?.cart === cart && preparedUploads.attempt === attempt && preparedUploads.version === version &&
     Date.now() - preparedUploads.created < 8 * 60_000 ? preparedUploads.files : null;
   preparedUploads = null;
   const items = await prepared || await stageOrderFiles(cart, attempt, version);
@@ -451,7 +451,7 @@ function reviewView(item, editing) {
         ${product.sizes.map(size => `<label><input type="radio" name="size" value="${size.id}" ${size.id === item.size ? 'checked' : ''}><span>${size.id}</span></label>`).join('')}
       </div></fieldset>
       <div class="actions">${action((editing ? 'update in cart' : 'Save to cart') + ' ' + arrow, 'save-item', 'button primary', 'id="save-item" disabled')}
-      </div>`}
+      </div>${stripeActive() && checkoutConfig.directArtworkUploads ? `<p class="fine">Saving uploads your design to private storage to prepare checkout. ${link('Privacy Policy', policyUrl('privacy-policy'))}</p>` : ''}`}
       <details class="size-guide"><summary>Size guide</summary>
         ${sizeGuideChart()}
         ${designDemo ? '' : link('Fit and care instructions', policyUrl('size-care-guide'), 'fine')}
@@ -825,6 +825,7 @@ async function handleAction(name, id) {
       const cart = editing ? state.cart.map(entry => entry.id === editing.id ? line : entry) : [...state.cart, line];
       const edits = { ...state.edits };
       if (editing) delete edits[editing.id];
+      if (stripeActive() && policyContent) warmCheckout(cart, policyContent.version);
       await commit({ ...state, cart, edits, draft: editing ? state.draft : emptyDesign() });
       navigate('/cart');
       break;

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { link, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { product } from './src/config.js';
 import { mapCheckoutLines } from './src/checkout-batches.js';
@@ -92,6 +92,22 @@ export function filesystemOrderStorage(directory) {
       }
     },
     writeOnce(path, bytes) { return storeOnce(join(directory, path), bytes); },
+    async write(path, bytes) {
+      const target = join(directory, path);
+      const temporary = target + '.' + randomUUID() + '.tmp';
+      await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+      try {
+        await writeFile(temporary, bytes, { flag: 'wx', mode: 0o600 });
+        await rename(temporary, target);
+      } finally {
+        await unlink(temporary).catch(() => {});
+      }
+    },
+    async remove(paths) {
+      await Promise.all(paths.map(path => unlink(join(directory, path)).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+      })));
+    },
     async archiveOriginal(from, to) {
       try {
         await linkFile(join(directory, from), join(directory, to));
@@ -150,6 +166,21 @@ function preparePrint(png, orientation) {
     offset = next;
   }
   throw new InvalidArtwork('The print PNG is incomplete.');
+}
+
+export function stagedArtworkPaths(attempt, items) {
+  return [...new Set(items.flatMap(item => ['original', 'print', 'preview'].map(kind => stagePath(attempt, kind, item[kind]))))];
+}
+
+export async function validateStagedArtwork(storage, attempt, items) {
+  await mapCheckoutLines(items, async ({ original, print, preview, orientation }) => {
+    const [, rawPrint] = await Promise.all([
+      readStagedArtwork(storage, stagePath(attempt, 'original', original), original, 'original'),
+      readStagedArtwork(storage, stagePath(attempt, 'print', print), print, 'print'),
+      readStagedArtwork(storage, stagePath(attempt, 'preview', preview), preview, 'preview'),
+    ]);
+    preparePrint(rawPrint, orientation);
+  });
 }
 
 export async function archiveArtwork(storage, id, attempt, items) {

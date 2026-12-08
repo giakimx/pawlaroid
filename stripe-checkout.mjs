@@ -2,9 +2,11 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { product } from './src/config.js';
-import { archiveArtwork, artworkReference, attemptPattern, filesystemOrderStorage, InvalidArtwork, maxArtworkBytes, stageArtwork, stagePath } from './order-artwork.mjs';
+import { mapCheckoutLines } from './src/checkout-batches.js';
+import { archiveArtwork, artworkReference, attemptPattern, filesystemOrderStorage, InvalidArtwork, maxArtworkBytes, stageArtwork, stagedArtworkPaths, stagePath, validateStagedArtwork } from './order-artwork.mjs';
 import { blobOrderStorage } from './blob-order-storage.mjs';
 import { readBagBackup, writeBagBackup } from './bag-backup.mjs';
+import { purgeDeliveredArtwork } from './order-retention.mjs';
 
 const key = process.env.STRIPE_SECRET_KEY;
 const secret = process.env.STRIPE_WEBHOOK_SECRET;
@@ -35,6 +37,7 @@ const allowedOrigins = origin ? [origin] : [`http://127.0.0.1:${localPort}`, `ht
 const maxLines = 10;
 const artworkKinds = ['original', 'print', 'preview'];
 const batchPrefix = 'batch-paid/';
+const pendingPrefix = 'artwork-pending/';
 const directory = orderDirectory && resolve(orderDirectory);
 const publicFolders = ['assets', 'src'].map(folder => fileURLToPath(new URL('./' + folder + '/', import.meta.url)));
 if (directory && publicFolders.some(folder => (directory + '/').startsWith(folder))) {
@@ -188,9 +191,13 @@ async function prepareOrder(request, policyVersion) {
   if (items.some(item => !item.preview)) {
     throw new CheckoutError(409, 'Reload the cart to include the tee preview, then try again.');
   }
+  if (key) {
+    await validateStagedArtwork(storage, input.attempt, items);
+    await storage.protectStaged?.(stagedArtworkPaths(input.attempt, items));
+  }
   const order = {
     id, currency, livemode: live, checkoutMode: mode, subtotal, shipping,
-    items: await archiveArtwork(storage, id, input.attempt, items),
+    ...(key ? { artworkAttempt: input.attempt, items } : { items: await archiveArtwork(storage, id, input.attempt, items) }),
     policyAcknowledgment: { version: policyVersion, acceptedAt: new Date().toISOString() },
   };
   const created = await saveRecord(id, 'order', order);
@@ -211,6 +218,10 @@ async function createSession(request, policyVersion) {
   // Stripe can evict idempotency keys after 24 hours. Keep ambiguous retries inside that window.
   if (Date.now() - Date.parse(order.policyAcknowledgment.acceptedAt) > 23 * 60 * 60 * 1000) {
     throw new CheckoutError(409, 'This checkout needs review. Contact Pawlaroid before attempting another payment.');
+  }
+  if (order.artworkAttempt) {
+    if (!created) await storage.protectStaged?.(stagedArtworkPaths(order.artworkAttempt, items));
+    await storage.writeOnce(pendingPrefix + id, 'pending');
   }
   const params = new URLSearchParams({
     mode: 'payment',
@@ -258,9 +269,12 @@ function verifiedEvent(raw, header = '') {
 async function handleWebhook(request) {
   const event = verifiedEvent(await body(request, 1024 * 1024), request.headers['stripe-signature']);
   if (!['checkout.session.completed', 'checkout.session.async_payment_succeeded'].includes(event.type)) return;
-  const session = event.data.object;
+  await settleSession(event.data.object, new Date(event.created * 1000).toISOString());
+}
+
+async function settleSession(session, paidAt) {
   const id = session.client_reference_id;
-  if (typeof id !== 'string' || !orderIdPattern.test(id) || session.payment_status !== 'paid' || session.livemode !== live) return;
+  if (typeof id !== 'string' || !orderIdPattern.test(id) || session.livemode !== live) return;
   const order = await readRecord(id, 'order');
   if (!order) return;
   const savedSession = await readRecord(id, 'session');
@@ -271,21 +285,61 @@ async function handleWebhook(request) {
   }
   // A signed webhook can recover the session if Stripe created it but the API response was lost.
   if (!savedSession) await saveRecord(id, 'session', { id: session.id });
+  if (session.payment_status !== 'paid') return;
   const previousPayment = await readRecord(id, 'payment');
   const batchUnits = previousPayment
     ? previousPayment.batchUnits
     : order.items.reduce((sum, item) => sum + item.quantity, 0);
   if (!previousPayment) {
+    if (order.artworkAttempt && !(await readRecord(id, 'artwork'))) {
+      const items = await archiveArtwork(storage, id, order.artworkAttempt, order.items);
+      await saveRecord(id, 'artwork', { items });
+    }
     await saveRecord(id, 'payment', {
       stripeSession: session.id,
       paymentIntent: session.payment_intent,
-      paidAt: new Date(event.created * 1000).toISOString(),
+      paidAt,
       total: session.amount_total,
       currency: session.currency,
       batchUnits,
     });
   }
   if (batchUnits) await storage.writeOnce(`${batchPrefix}${id}-${batchUnits}`, 'paid');
+  if (order.artworkAttempt) await storage.remove([pendingPrefix + id]);
+}
+
+async function maintainPendingArtwork() {
+  const ids = (await storage.listNames(pendingPrefix)).filter(id => orderIdPattern.test(id));
+  let errors = 0;
+  await mapCheckoutLines(ids, async id => {
+    try {
+      const record = await readRecord(id, 'session');
+      if (!record) {
+        const order = await readRecord(id, 'order');
+        // Allow signed Stripe callbacks to recover an ambiguous session-creation response.
+        if (order && Date.now() - Date.parse(order.policyAcknowledgment.acceptedAt) > 2 * 86_400_000) {
+          await storage.remove([pendingPrefix + id]);
+        }
+        return;
+      }
+      const session = await stripe('/' + record.id + '?expand[]=payment_intent');
+      if (session.payment_status === 'paid') {
+        // Webhook events carry the PaymentIntent ID as a string.
+        const intent = session.payment_intent;
+        await settleSession({ ...session, payment_intent: intent?.id ?? intent }, new Date().toISOString());
+      } else if (session.status === 'expired' || (session.status === 'complete' &&
+          ['canceled', 'requires_payment_method'].includes(session.payment_intent?.status))) {
+        await storage.remove([pendingPrefix + id]);
+      } else {
+        const order = await readRecord(id, 'order');
+        if (order?.artworkAttempt) await storage.protectStaged?.(stagedArtworkPaths(order.artworkAttempt, order.items));
+      }
+    } catch (error) {
+      errors++;
+      console.error('Pending artwork maintenance failed', id, error.code ?? error.message);
+    }
+  });
+  return errors;
 }
 
 export async function checkoutRequest(request, response, url, policyVersion) {
@@ -318,6 +372,15 @@ export async function checkoutRequest(request, response, url, policyVersion) {
       return json(response, 200, { id: 'DEMO-' + order.id.slice(0, 8).toUpperCase(), archiveId: order.id });
     }
     if (!stripeReady) throw new CheckoutError(404, 'Stripe checkout is unavailable.');
+    if (request.method === 'GET' && url.pathname === '/api/checkout/artwork-retention') {
+      const cronSecret = process.env.CRON_SECRET;
+      if (!cronSecret || request.headers.authorization !== `Bearer ${cronSecret}`) {
+        throw new CheckoutError(401, 'Unauthorized.');
+      }
+      const pendingErrors = await maintainPendingArtwork();
+      const result = await purgeDeliveredArtwork(storage);
+      return json(response, pendingErrors || result.errors ? 500 : 200, { ...result, pendingErrors });
+    }
     if (request.method === 'POST' && url.pathname === '/api/checkout/session') {
       return json(response, 200, await createSession(request, policyVersion));
     }

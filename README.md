@@ -42,19 +42,33 @@ Subscribe `/api/checkout/webhook` to `checkout.session.completed` and `checkout.
 
 The cart shows the merchandise subtotal and leaves shipping and tax to checkout. The server sets U.S. shipping to $5.99 for merchandise subtotals of $100 or less and to $0 above $100. Stripe Checkout displays the calculated rate before payment.
 
-At checkout, Pawlaroid stores the original file byte for byte, the processed print PNG, and the front tee mockup before opening the Stripe payment page. The order folder holds `line-01-original.<ext>`, `line-01-print.png`, and `line-01-preview.png` for the first design, with a numbered set for each additional design. The adjacent `.order.json` maps those files to the size, orientation, and quantity and records the policy acknowledgment. Print PNGs include the Polaroid frame and are sized for 300 DPI within the configured 4 × 4 inch envelope. The 800 × 800 mockup is for reference. A small original can still limit print detail.
+Saving a tee starts a private temporary upload of the three files on Vercel. Stripe Checkout validates the files and creates a session. A confirmed payment archives the original file byte for byte, the processed print PNG, and the front tee mockup. The order folder holds `line-01-original.<ext>`, `line-01-print.png`, and `line-01-preview.png` for the first design, with a numbered set for each additional design. The adjacent `.artwork.json` maps the archived files to each line. The `.order.json` stores order details and the policy acknowledgment. Older orders include archive paths directly in `.order.json`. Print PNGs include the Polaroid frame and are sized for 300 DPI within the configured 4 × 4 inch envelope. The 800 × 800 mockup is for reference. A small original can still limit print detail.
 
 For manual fulfillment, match the order ID to its `.payment.json` and send the corresponding print PNG and variant details to the supplier. Use the Stripe session for shipping details. A stored order record alone does not indicate payment. Original uploads can contain location or other photo metadata, so keep them private unless the supplier specifically needs the original. Older cart designs need the original photo uploaded again because the editor did not always keep it.
 
 ### Storage and hosting
 
-On Vercel, connect a **private** Blob store to the project. Use separate stores for Preview and Production so customer data stays separate from sandbox orders. Vercel sets `BLOB_READ_WRITE_TOKEN` in the connected environment. Customer photos upload directly to private Blob with a short-lived token restricted to one path and file size. Place an order to validate both images and archive the original, 300 DPI print, and order records. Temporary upload blobs expire after two days. Archived files and JSON records are stored under `checkout/test/` or `checkout/live/`, with write-once paths for retried requests. Approve retention and operator access for archived files before launch.
+On Vercel, connect a **private** Blob store to the project. Use separate stores for Preview and Production so customer data stays separate from sandbox orders. Vercel sets `BLOB_READ_WRITE_TOKEN` in the connected environment. Customer photos upload directly to private Blob with a short-lived token restricted to one path and file size. Temporary upload blobs have a two-day TTL. Opening payment protects the referenced uploads for at least two weeks from checkout preparation. The scheduled job extends protection if a payment still needs the files and reconciles missed Stripe webhooks. Once checkout is terminal, the staged blobs expire under their last TTL. Archived files and JSON records are stored under `checkout/test/` or `checkout/live/`, with write-once paths for retried requests.
 
 Configure `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_AUTOMATIC_TAX` on Vercel. Preview deployments can derive their return URL from `VERCEL_URL`; set `PAWLAROID_PUBLIC_URL=https://pawlaroid.co` for Production. Add the Stripe webhook at `/api/checkout/webhook` on the matching deployment. After an end-to-end sandbox test, set `PAWLAROID_ENABLE_LIVE_CHECKOUT=true` in Production with the live key and live webhook signing secret. Preview deploys cannot activate live checkout.
 
 To try the archive without Stripe locally, start the Node app with `PAWLAROID_ORDER_DIR="$PWD/orders" npm start`, upload a new photo, and place a simulated order. Demo records are marked `checkoutMode: "demo"` and have no payment record.
 
-For a self-hosted Node server, set `PAWLAROID_BIND_HOST=0.0.0.0` and point `PAWLAROID_ORDER_DIR` to a mounted persistent disk outside the web root. Restrict operator access and apply the approved retention policy to saved orders. The disk's `.staged/` folder holds temporary uploads. Old entries can be removed once they are outside the retry window because archived files are self-contained.
+For a self-hosted Node server, set `PAWLAROID_BIND_HOST=0.0.0.0` and point `PAWLAROID_ORDER_DIR` to a mounted persistent disk outside the web root. Restrict operator access and apply the approved retention policy to saved orders. The disk's `.staged/` folder holds temporary uploads. Keep referenced staged files available until payment settles. The local filesystem has no automatic staged-file expiration.
+
+### Artwork retention and delivery
+
+Set a generated secret as `CRON_SECRET` in the Vercel production project. Its daily job runs at 09:00 UTC and purges Pawlaroid’s order artwork 60 days after confirmed delivery. Orders awaiting a delivery date or on an active support hold keep their files. Order and payment records are retained separately. Confirm the supplier’s deletion process before relying on the same schedule for its copies.
+
+Use a privileged environment with `BLOB_READ_WRITE_TOKEN` and `PAWLAROID_ARTWORK_MODE=live` (or `test` for sandbox). For local disk, set `PAWLAROID_ORDER_DIR` instead. Import each actual delivery timestamp from the carrier or enter it via the command below. Place a hold before artwork is due for cleanup if an issue is unresolved, then release it when resolved.
+
+```sh
+node manage-artwork.mjs delivered ORDER_ID 2026-12-08T16:05:00-05:00
+node manage-artwork.mjs hold ORDER_ID
+node manage-artwork.mjs release ORDER_ID
+```
+
+To review archives created before payment by older deployments, run `node manage-artwork.mjs audit-legacy` with the matching Stripe key. It reads Blob filenames and checkout status without downloading artwork. After reviewing the results, `node manage-artwork.mjs purge-legacy ORDER_ID` rechecks that Stripe shows an expired, unpaid session before deleting the three artwork types. Orders with missing or ambiguous Stripe records require manual review. Self-hosted operators can schedule `node manage-artwork.mjs purge-delivered` daily.
 
 ### Verify the Google Drive connection
 

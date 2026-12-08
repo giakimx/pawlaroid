@@ -6,6 +6,7 @@
   "outputDirectory": "dist",
   "git": { "deploymentEnabled": false },
   "functions": { "api/checkout.js": { "includeFiles": "legal/docs/policies/*.md" } },
+  "crons": [{ "path": "/api/checkout/artwork-retention", "schedule": "0 9 * * *" }],
   "redirects": [
     { "source": "/:path*", "has": [{ "type": "host", "value": "www.pawlaroid.co" }], "destination": "https://pawlaroid.co/:path*", "permanent": true }
   ],
