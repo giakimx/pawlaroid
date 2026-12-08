@@ -11,7 +11,7 @@ Every Pawlaroid tee is made to order using your own photo. We're excited to get 
 
 ## Shipping destinations and costs
 
-We ship within the U.S. Shipping is $3.99 per order. Orders with a merchandise subtotal over $100 receive free U.S. shipping. The subtotal is calculated before shipping and tax. Any applicable taxes are shown at checkout.
+We ship within the U.S. Shipping is $5.99 per order. Orders with a merchandise subtotal over $100 receive free U.S. shipping. The subtotal is calculated before shipping and tax. Any applicable taxes are shown at checkout.
 
 ## Production and delivery
 

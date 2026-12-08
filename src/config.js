@@ -2,7 +2,7 @@ export const product = {
   name: 'The Pawlaroid Tee',
   price: 3500,
   currency: 'USD',
-  shipping: { country: 'US', flatRate: 399, freeOver: 10000 },
+  shipping: { country: 'US', flatRate: 599, freeOver: 10000 },
   color: 'White',
   sizes: [
     { id: 'S', in: { length: 26.57, shoulder: 18.90, chest: 19.68, sleeve: 8.46 }, cm: { length: 67.5, shoulder: 48, chest: 50, sleeve: 21.5 } },

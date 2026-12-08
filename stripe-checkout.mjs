@@ -222,7 +222,7 @@ async function createSession(request, policyVersion) {
     'adaptive_pricing[enabled]': 'false',
     'shipping_address_collection[allowed_countries][]': product.shipping.country,
     'shipping_options[0][shipping_rate_data][type]': 'fixed_amount',
-    'shipping_options[0][shipping_rate_data][display_name]': shipping === 0 ? 'Free U.S. shipping' : 'U.S. shipping',
+    'shipping_options[0][shipping_rate_data][display_name]': shipping === 0 ? 'Free U.S. shipping over $100' : 'U.S. shipping',
     'shipping_options[0][shipping_rate_data][fixed_amount][amount]': String(shipping),
     'shipping_options[0][shipping_rate_data][fixed_amount][currency]': currency,
     'shipping_options[0][shipping_rate_data][tax_behavior]': 'exclusive',
