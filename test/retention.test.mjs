@@ -51,6 +51,7 @@ test('artwork stays temporary through unpaid checkout, then expires 60 days afte
   const stripeSession = { id: 'cs_test_fixture', url: 'https://checkout.stripe.com/fixture', livemode: false };
   t.mock.method(globalThis, 'fetch', async (url, { body }) => {
     assert.equal(url, 'https://api.stripe.com/v1/checkout/sessions');
+    assert.equal(body.get('allow_promotion_codes'), 'true');
     stripeSession.client_reference_id = body.get('client_reference_id');
     return Response.json(stripeSession);
   });
@@ -73,11 +74,11 @@ test('artwork stays temporary through unpaid checkout, then expires 60 days afte
   assert.deepEqual(await orderArtworkPaths(storage, id), []);
   const session = {
     ...stripeSession, amount_subtotal: product.price, currency: product.currency.toLowerCase(),
-    shipping_cost: { amount_subtotal: product.shipping.flatRate }, amount_total: product.price + product.shipping.flatRate,
+    shipping_cost: { amount_subtotal: product.shipping.flatRate }, amount_total: product.price + product.shipping.flatRate - 300,
   };
-  function webhook(type, paymentStatus) {
+  function webhook(type, paymentStatus, fields = {}) {
     const now = Math.floor(Date.now() / 1000);
-    const event = { type, created: now, data: { object: { ...session, payment_status: paymentStatus } } };
+    const event = { type, created: now, data: { object: { ...session, ...fields, payment_status: paymentStatus } } };
     const signature = createHmac('sha256', signingSecret).update(now + '.' + JSON.stringify(event)).digest('hex');
     return post('webhook', event, { 'stripe-signature': 't=' + now + ',v1=' + signature });
   }
@@ -87,6 +88,7 @@ test('artwork stays temporary through unpaid checkout, then expires 60 days afte
   await webhook('checkout.session.async_payment_succeeded', 'paid');
   assert.equal((await orderArtworkPaths(storage, id)).length, 3);
   assert.equal((await readOrderRecord(storage, id, 'artwork')).items[0].print.dpi, 300);
+  assert.equal((await readOrderRecord(storage, id, 'payment')).total, session.amount_total);
 
   const now = Date.now();
   const period = 60 * 86_400_000;
@@ -100,4 +102,14 @@ test('artwork stays temporary through unpaid checkout, then expires 60 days afte
   assert.deepEqual(await orderArtworkPaths(storage, id), []);
   assert.ok(await readOrderRecord(storage, id, 'payment'));
   assert.equal((await purgeDeliveredArtwork(storage, now + period)).deletedOrders, 0);
+
+  const quantity = Math.floor(product.shipping.freeOver / product.price) + 1;
+  const { id: freeOrderId } = await post('session', { accepted: true, attempt, version, items: [{ ...item, quantity }] });
+  const zeroTotal = { client_reference_id: freeOrderId, amount_subtotal: quantity * product.price, amount_total: 0,
+    shipping_cost: { amount_subtotal: 0 } };
+  await webhook('checkout.session.completed', 'no_payment_required', { ...zeroTotal, status: 'open' });
+  assert.deepEqual(await orderArtworkPaths(storage, freeOrderId), []);
+  await webhook('checkout.session.completed', 'no_payment_required', { ...zeroTotal, status: 'complete' });
+  assert.equal((await orderArtworkPaths(storage, freeOrderId)).length, 3);
+  assert.equal((await readOrderRecord(storage, freeOrderId, 'payment')).total, 0);
 });

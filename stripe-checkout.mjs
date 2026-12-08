@@ -225,6 +225,7 @@ async function createSession(request, policyVersion) {
   }
   const params = new URLSearchParams({
     mode: 'payment',
+    allow_promotion_codes: 'true',
     success_url: origin + '/order/success?order=' + id,
     cancel_url: origin + '/cart',
     client_reference_id: id,
@@ -272,6 +273,11 @@ async function handleWebhook(request) {
   await settleSession(event.data.object, new Date(event.created * 1000).toISOString());
 }
 
+function checkoutSettled(session) {
+  return session.payment_status === 'paid' || (session.status === 'complete' &&
+    session.payment_status === 'no_payment_required' && session.amount_total === 0);
+}
+
 async function settleSession(session, paidAt) {
   const id = session.client_reference_id;
   if (typeof id !== 'string' || !orderIdPattern.test(id) || session.livemode !== live) return;
@@ -285,7 +291,7 @@ async function settleSession(session, paidAt) {
   }
   // A signed webhook can recover the session if Stripe created it but the API response was lost.
   if (!savedSession) await saveRecord(id, 'session', { id: session.id });
-  if (session.payment_status !== 'paid') return;
+  if (!checkoutSettled(session)) return;
   const previousPayment = await readRecord(id, 'payment');
   const batchUnits = previousPayment
     ? previousPayment.batchUnits
@@ -323,7 +329,7 @@ async function maintainPendingArtwork() {
         return;
       }
       const session = await stripe('/' + record.id + '?expand[]=payment_intent');
-      if (session.payment_status === 'paid') {
+      if (checkoutSettled(session)) {
         // Webhook events carry the PaymentIntent ID as a string.
         const intent = session.payment_intent;
         await settleSession({ ...session, payment_intent: intent?.id ?? intent }, new Date().toISOString());
