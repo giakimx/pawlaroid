@@ -32,6 +32,7 @@ const orderIdPattern = /^[a-f0-9]{64}$/;
 const localPort = process.env.PORT || '4173';
 const allowedOrigins = origin ? [origin] : [`http://127.0.0.1:${localPort}`, `http://localhost:${localPort}`];
 const maxLines = 10;
+const artworkKinds = ['original', 'print', 'preview'];
 const directory = orderDirectory && resolve(orderDirectory);
 const publicFolders = ['assets', 'src'].map(folder => fileURLToPath(new URL('./' + folder + '/', import.meta.url)));
 if (directory && publicFolders.some(folder => (directory + '/').startsWith(folder))) {
@@ -88,7 +89,7 @@ async function saveRecord(id, type, record) {
 }
 
 function validateItem(item) {
-  const { size, orientation, quantity, original, print } = item ?? {};
+  const { size, orientation, quantity, original, print, preview } = item ?? {};
   if (!product.sizes.some(entry => entry.id === size) ||
       !['horizontal', 'vertical'].includes(orientation) ||
       !Number.isInteger(quantity) || quantity < 1 || quantity > product.maxQuantity) {
@@ -98,6 +99,7 @@ function validateItem(item) {
     size, orientation, quantity, color: product.color, unitPrice: product.price,
     original: artworkReference(original, 'original'),
     print: artworkReference(print, 'print'),
+    preview: preview ? artworkReference(preview, 'preview') : null,
   };
 }
 
@@ -121,7 +123,7 @@ function limitCheckout(request) {
   }
   const address = (hosted && request.headers['x-vercel-forwarded-for']) || request.socket.remoteAddress;
   const entry = checkoutLimits.get(address) ?? { count: 0, until: now + 60000 };
-  if (++entry.count > 45 || checkoutLimits.size >= 10000) {
+  if (++entry.count > 2 * (maxLines * artworkKinds.length + 1) + 3 || checkoutLimits.size >= 10000) {
     throw new CheckoutError(429, 'Too many checkout attempts. Try again in a minute.');
   }
   checkoutLimits.set(address, entry);
@@ -141,7 +143,7 @@ async function uploadArtwork(request, url, policyVersion) {
   if (request.headers['x-pawlaroid-policy'] !== policyVersion) {
     throw new CheckoutError(409, 'Reload the cart and acknowledge the current policies to continue.');
   }
-  if (!attemptPattern.test(attempt ?? '') || !['original', 'print'].includes(kind)) {
+  if (!attemptPattern.test(attempt ?? '') || !artworkKinds.includes(kind)) {
     throw new CheckoutError(400, 'An order image could not be accepted.');
   }
   return stageArtwork(storage, attempt, kind, await body(request, maxArtworkBytes(kind)));
@@ -153,7 +155,7 @@ async function ticketForArtwork(request, policyVersion) {
     throw new CheckoutError(409, 'Reload the cart and acknowledge the current policies to continue.');
   }
   const { attempt, kind, size, ...file } = parseJSON(await body(request, 4096)) ?? {};
-  if (!attemptPattern.test(attempt ?? '') || !['original', 'print'].includes(kind) ||
+  if (!attemptPattern.test(attempt ?? '') || !artworkKinds.includes(kind) ||
       !Number.isInteger(size) || size < 1 || size > maxArtworkBytes(kind)) {
     throw new CheckoutError(400, 'An order image could not be accepted.');
   }
@@ -176,9 +178,14 @@ async function prepareOrder(request, policyVersion) {
   const currency = product.currency.toLowerCase();
   const subtotal = items.reduce((total, item) => total + item.quantity * item.unitPrice, 0);
   const shipping = subtotal > product.shipping.freeOver ? 0 : product.shipping.flatRate;
-  const id = createHash('sha256').update(JSON.stringify([input.attempt, mode, policyVersion, currency, items, product.shipping.country, shipping])).digest('hex');
+  // A re-encoded preview must not create a second Stripe session for the same attempt.
+  const lineIdentities = items.map(({ preview, ...line }) => line);
+  const id = createHash('sha256').update(JSON.stringify([input.attempt, mode, policyVersion, currency, lineIdentities, product.shipping.country, shipping])).digest('hex');
   const existing = await readRecord(id, 'order');
   if (existing) return existing;
+  if (items.some(item => !item.preview)) {
+    throw new CheckoutError(409, 'Reload the cart to include the tee preview, then try again.');
+  }
   const order = {
     id, currency, livemode: live, checkoutMode: mode, subtotal, shipping,
     items: await archiveArtwork(storage, id, input.attempt, items),

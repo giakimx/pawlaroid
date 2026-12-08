@@ -16,7 +16,7 @@ export const product = {
   batch: { joined: 713, total: 1000 },
   frame: { version: 'prototype-1', side: 0.055, top: 0.055, bottom: 0.16, color: '#fff' },
   print: { width: 4, height: 4, dpi: 300 },
-  mockup: { version: 'prototype-1', x: 0.5, y: 0.340, width: 0.14, height: 0.14 },
+  mockup: { version: 'prototype-1', x: 0.5, y: 0.340, width: 0.14, height: 0.14, frameTone: 20, archivePixels: 800 },
   upload: { bytes: 15 * 1024 * 1024, pixels: 40_000_000, edge: 12000 },
   maxZoom: 4,
 };

@@ -8,6 +8,16 @@
   <title>Pawlaroid — The pet photo tee</title>
   <link rel="icon" href="/assets/logos/icon-black.svg" type="image/svg+xml">
   <link rel="icon" href="/assets/logos/icon-white.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)">
+  <script>
+    if (location.pathname === '/') {
+      const poster = document.createElement('link');
+      poster.rel = 'preload';
+      poster.as = 'image';
+      poster.href = '/assets/landing/tee-64.webp';
+      poster.setAttribute('fetchpriority', 'high');
+      document.head.append(poster);
+    }
+  </script>
   <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>

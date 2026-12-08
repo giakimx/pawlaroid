@@ -3,6 +3,7 @@ import { applyFlashPreset, flashPresetVersion } from './flash-preset.js';
 
 export const centered = { x: 0.5, y: 0.5, zoom: 1 };
 export const ratios = { horizontal: 4 / 3, vertical: 3 / 4 };
+export const frontMockup = '/assets/mockups/white-tee-blank-front.png';
 
 const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
 
@@ -22,6 +23,11 @@ export function frameFor(orientation) {
   const height = 1 / ratios[orientation] + top + bottom;
   const scale = Math.min(product.print.width / width, product.print.height / height);
   return { width: width * scale, height: height * scale, photoWidth: scale, photoHeight: scale / ratios[orientation], side: side * scale, top: top * scale };
+}
+
+export function mockupPlacement(frame) {
+  const { x, y, width, height } = product.mockup;
+  return { x, y, width: width * frame.width / product.print.width, height: height * frame.height / product.print.height };
 }
 
 export function dimensions(buffer) {
@@ -142,11 +148,50 @@ export async function artworkBlob(design) {
   try {
     const canvas = document.createElement('canvas');
     drawArtwork(canvas, bitmap, design);
-    return await new Promise((resolve, reject) => canvas.toBlob(blob => {
-      if (blob) resolve(blob);
-      else reject(new Error('The artwork could not be saved.'));
-    }, 'image/png'));
+    return await canvasPNG(canvas, 'The artwork could not be saved.');
   } finally {
     bitmap.close();
+  }
+}
+
+function canvasPNG(canvas, errorMessage) {
+  return new Promise((resolve, reject) => canvas.toBlob(blob => {
+    if (blob) resolve(blob);
+    else reject(new Error(errorMessage));
+  }, 'image/png'));
+}
+
+export async function teePreviewBlob({ orientation, artwork }, shirt) {
+  const print = await createImageBitmap(artwork);
+  try {
+    const edge = product.mockup.archivePixels;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = edge;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, edge, edge);
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(shirt, 0, 0, edge, edge);
+
+    const frame = frameFor(orientation);
+    const placement = mockupPlacement(frame);
+    const width = placement.width * edge;
+    const height = placement.height * edge;
+    const left = placement.x * edge - width / 2;
+    const top = placement.y * edge;
+    context.globalCompositeOperation = 'multiply';
+    context.drawImage(print, left, top, width, height);
+
+    const side = width * frame.side / frame.width;
+    const photoTop = height * frame.top / frame.height;
+    context.beginPath();
+    context.rect(left, top, width, height);
+    context.rect(left + side, top + photoTop, width - 2 * side, height * frame.photoHeight / frame.height);
+    context.globalCompositeOperation = 'difference';
+    context.fillStyle = `rgb(${product.mockup.frameTone} ${product.mockup.frameTone} ${product.mockup.frameTone})`;
+    context.fill('evenodd');
+    return await canvasPNG(canvas, 'The tee preview could not be saved.');
+  } finally {
+    print.close();
   }
 }

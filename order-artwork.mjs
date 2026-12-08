@@ -11,7 +11,7 @@ const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png' };
 export class InvalidArtwork extends Error {}
 
 const digestOf = bytes => createHash('sha256').update(bytes).digest('hex');
-export const maxArtworkBytes = kind => kind === 'original' ? product.upload.bytes : 8 * 1024 * 1024;
+export const maxArtworkBytes = kind => ({ original: product.upload.bytes, print: 8 * 1024 * 1024, preview: 2 * 1024 * 1024 })[kind];
 
 async function storeOnce(path, bytes) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -33,8 +33,11 @@ function checkedFormat(bytes, kind) {
   if (!header || header.width < 1 || header.height < 1 ||
       Math.max(header.width, header.height) > product.upload.edge ||
       header.width * header.height > product.upload.pixels ||
-      (kind === 'print' && header.mime !== 'image/png')) {
-    throw new InvalidArtwork('Upload a valid original photo and a PNG print file.');
+      (kind !== 'original' && header.mime !== 'image/png')) {
+    throw new InvalidArtwork('Upload a valid original photo, PNG print file, and PNG tee preview.');
+  }
+  if (kind === 'preview' && (header.width !== product.mockup.archivePixels || header.height !== product.mockup.archivePixels)) {
+    throw new InvalidArtwork('The tee preview has an invalid size. Reload the cart and try again.');
   }
   return extensions[header.mime];
 }
@@ -50,10 +53,10 @@ export async function stageArtwork(storage, attempt, kind, bytes) {
 }
 
 export function artworkReference(file, kind) {
-  const allowed = kind === 'print' ? ['png'] : ['jpg', 'png', 'heic'];
+  const allowed = kind === 'original' ? ['jpg', 'png', 'heic'] : ['png'];
   if (!file || typeof file.digest !== 'string' || !digestPattern.test(file.digest) ||
       !allowed.includes(file.extension)) {
-    throw new InvalidArtwork('Both the original photo and the print file are required.');
+    throw new InvalidArtwork('The original photo, print file, and tee preview are required.');
   }
   return { digest: file.digest, extension: file.extension };
 }
@@ -140,12 +143,14 @@ function preparePrint(png, orientation) {
 
 export async function archiveArtwork(storage, id, attempt, items) {
   const archived = [];
-  for (const [index, { original, print, ...item }] of items.entries()) {
+  for (const [index, { original, print, preview, ...item }] of items.entries()) {
     const prefix = 'line-' + String(index + 1).padStart(2, '0');
     const originalPath = id + '/' + prefix + '-original.' + original.extension;
     const printPath = id + '/' + prefix + '-print.png';
+    const previewPath = id + '/' + prefix + '-preview.png';
     const rawPrint = await readStagedArtwork(storage, stagePath(attempt, 'print', print), print, 'print');
     const { bytes, ...printDimensions } = preparePrint(rawPrint, item.orientation);
+    const previewBytes = await readStagedArtwork(storage, stagePath(attempt, 'preview', preview), preview, 'preview');
     const stagedOriginal = stagePath(attempt, 'original', original);
     if (storage.archiveOriginal) {
       await storage.archiveOriginal(stagedOriginal, originalPath);
@@ -153,10 +158,12 @@ export async function archiveArtwork(storage, id, attempt, items) {
       await storage.writeOnce(originalPath, await readStagedArtwork(storage, stagedOriginal, original, 'original'));
     }
     await storage.writeOnce(printPath, bytes);
+    await storage.writeOnce(previewPath, previewBytes);
     archived.push({
       ...item,
       original: { ...original, path: originalPath },
       print: { ...printDimensions, path: printPath, digest: digestOf(bytes) },
+      preview: { path: previewPath, width: product.mockup.archivePixels, height: product.mockup.archivePixels },
     });
   }
   return archived;
