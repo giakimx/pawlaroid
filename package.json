@@ -17,7 +17,8 @@
     "google-auth-library": "11.3.4",
     "heic-to": "1.6.7",
     "marked": "18.4.0",
-    "nodemailer": "10.6.4"
+    "nodemailer": "10.6.4",
+    "sharp": "0.35.6"
   },
   "devDependencies": {
     "esbuild": "0.28.2"

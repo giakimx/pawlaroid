@@ -355,7 +355,7 @@ async function settleSession(session, paidAt) {
   }
   if (confirmationTransport && session.metadata?.pawlaroid_customer_confirmation === '1') {
     const sent = await sendOrderConfirmation(storage, confirmationTransport, id,
-      buildOrderReceipt(order, payment, session), receiptUrl(id, session.id));
+      buildOrderReceipt(order, payment, session), receiptUrl(id, session.id), archive?.items ?? order.items);
     if (!sent) return;
   }
   if (order.artworkAttempt) await storage.remove([pendingPrefix + id]);
