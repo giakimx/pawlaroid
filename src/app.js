@@ -38,6 +38,8 @@ const policyContent = await policyContentRequest;
 const stripeActive = ['test', 'live'].includes(policyContent?.checkoutMode);
 const checkoutUnavailable = policyContent?.checkoutMode === 'unavailable';
 const storesOrderFiles = policyContent?.storesOrderFiles === true;
+const shippingCheckoutNote = stripeActive && policyContent.calculatesTax === false
+  ? 'Shipping is calculated at checkout.' : 'Shipping and tax are calculated at checkout.';
 let stripeOrder = null;
 const paymentReference = () => route().searchParams.get('order');
 
@@ -413,7 +415,7 @@ function bagDrawerContent() {
     </div>
     <div class="bag-drawer-actions">
       ${state.cart.length ? `${orderTotals(subtotal(state.cart))}
-        <p class="fine muted">Shipping and tax are calculated at checkout.</p>` : ''}
+        <p class="fine muted">${shippingCheckoutNote}</p>` : ''}
       ${link('Go to cart ' + arrow, '/cart', 'button primary')}
       <ul class="payment-badges" aria-label="Payment method icons">
         ${paymentBadges.map(([file, name]) => `<li><img src="/assets/payment/${file}.svg" alt="${name}" width="38" height="24"></li>`).join('')}
@@ -455,7 +457,7 @@ function cart() {
     </ul>
     <aside class="summary"><h2>Order summary</h2>
       ${orderTotals(subtotal(state.cart))}
-      <p class="fine muted">${checkoutUnavailable ? 'Online checkout is coming soon.' : 'Shipping and tax are calculated at checkout.'}</p>
+      <p class="fine muted">${checkoutUnavailable ? 'Online checkout is coming soon.' : shippingCheckoutNote}</p>
       ${storesOrderFiles ? '<p class="fine">Your original photo and print file are saved privately with your order.</p>' : ''}
       ${policyContent?.checkoutMode === 'test' ? '<p class="fine">Stripe test mode. No real payment is collected.</p>' : ''}
       <div class="checkout-policies">

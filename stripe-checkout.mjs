@@ -27,6 +27,7 @@ if (key && !stripeReady && !hosted) {
 }
 
 export const checkoutMode = key && !stripeReady ? 'unavailable' : mode;
+export const calculatesTax = stripeReady && automaticTax === 'true';
 const orderIdPattern = /^[a-f0-9]{64}$/;
 const localPort = process.env.PORT || '4173';
 const allowedOrigins = origin ? [origin] : [`http://127.0.0.1:${localPort}`, `http://localhost:${localPort}`];
