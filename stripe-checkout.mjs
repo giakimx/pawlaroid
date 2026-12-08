@@ -1,26 +1,32 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { resolve, join } from 'node:path';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { product } from './src/config.js';
-import { archiveArtwork, artworkReference, attemptPattern, InvalidArtwork, stageArtwork, storeOnce } from './order-artwork.mjs';
+import { archiveArtwork, artworkReference, attemptPattern, filesystemOrderStorage, InvalidArtwork, maxArtworkBytes, stageArtwork, stagePath } from './order-artwork.mjs';
+import { blobOrderStorage } from './blob-order-storage.mjs';
 
 const key = process.env.STRIPE_SECRET_KEY;
 const secret = process.env.STRIPE_WEBHOOK_SECRET;
 const live = /^(sk|rk)_live_/.test(key ?? '');
 const orderDirectory = process.env.PAWLAROID_ORDER_DIR;
 const automaticTax = process.env.STRIPE_AUTOMATIC_TAX;
-const publicUrl = process.env.PAWLAROID_PUBLIC_URL;
+const hosted = process.env.VERCEL === '1';
+const blobToken = process.env.BLOB_READ_WRITE_TOKEN;
+const previewUrl = hosted && process.env.VERCEL_ENV !== 'production' && process.env.VERCEL_URL;
+const publicUrl = process.env.PAWLAROID_PUBLIC_URL || (previewUrl && `https://${previewUrl}`);
 const origin = publicUrl ? new URL(publicUrl).origin : null;
 const mode = key ? (live ? 'live' : 'test') : 'demo';
 
-if (key && (!secret || !orderDirectory || !/^https?:\/\//.test(origin ?? '') ||
-    !['true', 'false'].includes(automaticTax) || (live && !origin.startsWith('https://')))) {
+const production = process.env.VERCEL_ENV === 'production';
+const stripeReady = Boolean(/^(sk|rk)_(test|live)_/.test(key ?? '') && secret && (hosted ? blobToken : orderDirectory) &&
+  /^https?:\/\//.test(origin ?? '') && ['true', 'false'].includes(automaticTax) &&
+  (!hosted || (live === production && (!live || process.env.PAWLAROID_ENABLE_LIVE_CHECKOUT === 'true'))) &&
+  (!live || origin.startsWith('https://')));
+if (key && !stripeReady && !hosted) {
   throw new Error('Stripe requires a signing secret, private order directory, storefront URL, and a tax setting. Live mode requires HTTPS.');
 }
 
-export const checkoutMode = mode;
-export const storesOrderFiles = Boolean(orderDirectory);
+export const checkoutMode = key && !stripeReady ? 'unavailable' : mode;
 const orderIdPattern = /^[a-f0-9]{64}$/;
 const localPort = process.env.PORT || '4173';
 const allowedOrigins = origin ? [origin] : [`http://127.0.0.1:${localPort}`, `http://localhost:${localPort}`];
@@ -30,6 +36,11 @@ const publicFolders = ['assets', 'src'].map(folder => fileURLToPath(new URL('./'
 if (directory && publicFolders.some(folder => (directory + '/').startsWith(folder))) {
   throw new Error('PAWLAROID_ORDER_DIR must be outside the public assets and source directories.');
 }
+const storage = hosted
+  ? (stripeReady && blobOrderStorage(blobToken, mode))
+  : (directory && filesystemOrderStorage(directory));
+export const storesOrderFiles = Boolean(storage);
+export const directArtworkUploads = Boolean(storage?.uploadTicket);
 const checkoutLimits = new Map();
 
 class CheckoutError extends Error {
@@ -67,16 +78,12 @@ function parseJSON(buffer) {
 }
 
 async function readRecord(id, type) {
-  try {
-    return JSON.parse(await readFile(join(directory, id + '.' + type + '.json'), 'utf8'));
-  } catch (error) {
-    if (error.code === 'ENOENT') return null;
-    throw error;
-  }
+  const bytes = await storage.read(id + '.' + type + '.json');
+  return bytes ? JSON.parse(bytes) : null;
 }
 
 async function saveRecord(id, type, record) {
-  await storeOnce(join(directory, id + '.' + type + '.json'), JSON.stringify(record, null, 2));
+  await storage.writeOnce(id + '.' + type + '.json', JSON.stringify(record, null, 2));
 }
 
 function validateItem(item) {
@@ -111,7 +118,7 @@ function limitCheckout(request) {
   for (const [address, entry] of checkoutLimits) {
     if (entry.until <= now) checkoutLimits.delete(address);
   }
-  const address = request.socket.remoteAddress;
+  const address = (hosted && request.headers['x-vercel-forwarded-for']) || request.socket.remoteAddress;
   const entry = checkoutLimits.get(address) ?? { count: 0, until: now + 60000 };
   if (++entry.count > 45 || checkoutLimits.size >= 10000) {
     throw new CheckoutError(429, 'Too many checkout attempts. Try again in a minute.');
@@ -136,8 +143,22 @@ async function uploadArtwork(request, url, policyVersion) {
   if (!attemptPattern.test(attempt ?? '') || !['original', 'print'].includes(kind)) {
     throw new CheckoutError(400, 'An order image could not be accepted.');
   }
-  const maxBytes = kind === 'original' ? product.upload.bytes : 8 * 1024 * 1024;
-  return stageArtwork(directory, attempt, kind, await body(request, maxBytes));
+  return stageArtwork(storage, attempt, kind, await body(request, maxArtworkBytes(kind)));
+}
+
+async function ticketForArtwork(request, policyVersion) {
+  requireStorefront(request, 'application/json');
+  if (request.headers['x-pawlaroid-policy'] !== policyVersion) {
+    throw new CheckoutError(409, 'Reload the cart and acknowledge the current policies to continue.');
+  }
+  const { attempt, kind, size, ...file } = parseJSON(await body(request, 4096)) ?? {};
+  if (!attemptPattern.test(attempt ?? '') || !['original', 'print'].includes(kind) ||
+      !Number.isInteger(size) || size < 1 || size > maxArtworkBytes(kind)) {
+    throw new CheckoutError(400, 'An order image could not be accepted.');
+  }
+  const reference = artworkReference(file, kind);
+  const ticket = await storage.uploadTicket(stagePath(attempt, kind, reference), size);
+  return { reference, ticket };
 }
 
 async function prepareOrder(request, policyVersion) {
@@ -159,7 +180,7 @@ async function prepareOrder(request, policyVersion) {
   if (existing) return existing;
   const order = {
     id, currency, livemode: live, checkoutMode: mode, subtotal, shipping,
-    items: await archiveArtwork(directory, id, input.attempt, items),
+    items: await archiveArtwork(storage, id, input.attempt, items),
     policyAcknowledgment: { version: policyVersion, acceptedAt: new Date().toISOString() },
   };
   await saveRecord(id, 'order', order);
@@ -251,14 +272,17 @@ async function handleWebhook(request) {
 
 export async function checkoutRequest(request, response, url, policyVersion) {
   try {
-    if (directory && request.method === 'PUT' && url.pathname === '/api/checkout/artwork') {
+    if (directArtworkUploads && request.method === 'POST' && url.pathname === '/api/checkout/upload-token') {
+      return json(response, 200, await ticketForArtwork(request, policyVersion));
+    }
+    if (storage && !directArtworkUploads && request.method === 'PUT' && url.pathname === '/api/checkout/artwork') {
       return json(response, 200, await uploadArtwork(request, url, policyVersion));
     }
-    if (directory && !key && request.method === 'POST' && url.pathname === '/api/checkout/demo-order') {
+    if (storage && !key && request.method === 'POST' && url.pathname === '/api/checkout/demo-order') {
       const order = await prepareOrder(request, policyVersion);
       return json(response, 200, { id: 'DEMO-' + order.id.slice(0, 8).toUpperCase(), archiveId: order.id });
     }
-    if (!key) throw new CheckoutError(404, 'Stripe checkout is unavailable.');
+    if (!stripeReady) throw new CheckoutError(404, 'Stripe checkout is unavailable.');
     if (request.method === 'POST' && url.pathname === '/api/checkout/session') {
       return json(response, 200, await createSession(request, policyVersion));
     }

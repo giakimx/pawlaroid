@@ -11,8 +11,9 @@ const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png' };
 export class InvalidArtwork extends Error {}
 
 const digestOf = bytes => createHash('sha256').update(bytes).digest('hex');
+export const maxArtworkBytes = kind => kind === 'original' ? product.upload.bytes : 8 * 1024 * 1024;
 
-export async function storeOnce(path, bytes) {
+async function storeOnce(path, bytes) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const temporary = path + '.' + randomUUID() + '.tmp';
   try {
@@ -38,13 +39,13 @@ function checkedFormat(bytes, kind) {
   return extensions[header.mime];
 }
 
-function stagePath(directory, attempt, kind, file) {
-  return join(directory, '.staged', attempt, kind + '-' + file.digest + '.' + file.extension);
+export function stagePath(attempt, kind, file) {
+  return `.staged/${attempt}/${kind}-${file.digest}.${file.extension}`;
 }
 
-export async function stageArtwork(directory, attempt, kind, bytes) {
+export async function stageArtwork(storage, attempt, kind, bytes) {
   const file = { digest: digestOf(bytes), extension: checkedFormat(bytes, kind) };
-  await storeOnce(stagePath(directory, attempt, kind, file), bytes);
+  await storage.writeOnce(stagePath(attempt, kind, file), bytes);
   return file;
 }
 
@@ -58,11 +59,43 @@ export function artworkReference(file, kind) {
 }
 
 async function linkFile(source, destination) {
+  await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
   try {
     await link(source, destination);
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
   }
+}
+
+export function filesystemOrderStorage(directory) {
+  return {
+    async read(path) {
+      try {
+        return await readFile(join(directory, path));
+      } catch (error) {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      }
+    },
+    writeOnce(path, bytes) { return storeOnce(join(directory, path), bytes); },
+    async archiveOriginal(from, to) {
+      try {
+        await linkFile(join(directory, from), join(directory, to));
+      } catch (error) {
+        if (error.code === 'ENOENT') throw new InvalidArtwork('An order image is missing. Try placing the order again.');
+        throw error;
+      }
+    },
+  };
+}
+
+async function readStagedArtwork(storage, path, file, kind) {
+  const bytes = await storage.read(path, maxArtworkBytes(kind));
+  if (!bytes) throw new InvalidArtwork('An order image is missing. Try placing the order again.');
+  if (digestOf(bytes) !== file.digest || checkedFormat(bytes, kind) !== file.extension) {
+    throw new InvalidArtwork('An order image did not match its upload. Try placing the order again.');
+  }
+  return bytes;
 }
 
 function printDensityChunk(dpi) {
@@ -105,28 +138,26 @@ function preparePrint(png, orientation) {
   throw new InvalidArtwork('The print PNG is incomplete.');
 }
 
-export async function archiveArtwork(directory, id, attempt, items) {
-  const folder = join(directory, id);
-  await mkdir(folder, { recursive: true, mode: 0o700 });
+export async function archiveArtwork(storage, id, attempt, items) {
   const archived = [];
   for (const [index, { original, print, ...item }] of items.entries()) {
     const prefix = 'line-' + String(index + 1).padStart(2, '0');
-    const originalPath = prefix + '-original.' + original.extension;
-    const printPath = prefix + '-print.png';
-    try {
-      const rawPrint = await readFile(stagePath(directory, attempt, 'print', print));
-      const { bytes, ...printDimensions } = preparePrint(rawPrint, item.orientation);
-      await linkFile(stagePath(directory, attempt, 'original', original), join(folder, originalPath));
-      await storeOnce(join(folder, printPath), bytes);
-      archived.push({
-        ...item,
-        original: { ...original, path: id + '/' + originalPath },
-        print: { ...printDimensions, path: id + '/' + printPath, digest: digestOf(bytes) },
-      });
-    } catch (error) {
-      if (error.code === 'ENOENT') throw new InvalidArtwork('An order image is missing. Try placing the order again.');
-      throw error;
+    const originalPath = id + '/' + prefix + '-original.' + original.extension;
+    const printPath = id + '/' + prefix + '-print.png';
+    const rawPrint = await readStagedArtwork(storage, stagePath(attempt, 'print', print), print, 'print');
+    const { bytes, ...printDimensions } = preparePrint(rawPrint, item.orientation);
+    const stagedOriginal = stagePath(attempt, 'original', original);
+    if (storage.archiveOriginal) {
+      await storage.archiveOriginal(stagedOriginal, originalPath);
+    } else {
+      await storage.writeOnce(originalPath, await readStagedArtwork(storage, stagedOriginal, original, 'original'));
     }
+    await storage.writeOnce(printPath, bytes);
+    archived.push({
+      ...item,
+      original: { ...original, path: originalPath },
+      print: { ...printDimensions, path: printPath, digest: digestOf(bytes) },
+    });
   }
   return archived;
 }

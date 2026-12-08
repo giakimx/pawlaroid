@@ -5,7 +5,10 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "git": { "deploymentEnabled": false },
+  "functions": { "api/checkout.js": { "includeFiles": "legal/docs/policies/*.md" } },
   "rewrites": [
+    { "source": "/policy-content.json", "destination": "/api/checkout?checkoutRoute=config" },
+    { "source": "/api/checkout/:action", "destination": "/api/checkout?checkoutRoute=:action" },
     { "source": "/create", "destination": "/index.html" },
     { "source": "/cart", "destination": "/index.html" },
     { "source": "/checkout", "destination": "/index.html" },

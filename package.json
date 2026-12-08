@@ -13,8 +13,15 @@
     "node": ">=22"
   },
   "dependencies": {
+    "@vercel/blob": "2.9.0",
     "google-auth-library": "11.3.4",
     "heic-to": "1.6.7",
     "marked": "18.4.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "overrides": {
+    "zod": "4.6.6"
   }
 }

@@ -23,7 +23,7 @@ From this project folder, sign in with `vercel login` and link the folder to the
 
 The static demo has no pricing, cart, or checkout. The local Node app retains the storefront workflow. Its Stripe server expects a private persistent filesystem.
 
-Set `PAWLAROID_BUILD_MODE=storefront` in a commercial hosting project to publish the static storefront with pricing, the bag, the full policy pages, and simulated checkout. The static storefront does not collect payments. Live checkout requires the Stripe server and durable order storage.
+Set `PAWLAROID_BUILD_MODE=storefront` to publish pricing, the bag, and the policy pages. Vercel serves the storefront from `dist` and routes checkout and storefront configuration requests to `api/checkout.js`. The storefront uses simulated checkout until Stripe is configured for that deployment.
 
 ## Stripe Checkout
 
@@ -48,9 +48,13 @@ For manual fulfillment, match the order ID to its `.payment.json` and send the c
 
 ### Storage and hosting
 
-To try the archive without Stripe, start the Node app with `PAWLAROID_ORDER_DIR="$PWD/orders" npm start`, upload a new photo, and place a simulated order. Demo records are marked `checkoutMode: "demo"` and have no payment record. The static Vercel build does not store files.
+On Vercel, connect a **private** Blob store to the project. Use separate stores for Preview and Production so customer data stays separate from sandbox orders. Vercel sets `BLOB_READ_WRITE_TOKEN` in the connected environment. Customer photos upload directly to private Blob with a short-lived token restricted to one path and file size. Place an order to validate both images and archive the original, 300 DPI print, and order records. Temporary upload blobs expire after two days. Archived files and JSON records are stored under `checkout/test/` or `checkout/live/`, with write-once paths for retried requests. Approve retention and operator access for archived files before launch.
 
-For an initial live store, deploy the Node app to a paid Render web service, set `PAWLAROID_BIND_HOST=0.0.0.0`, and point `PAWLAROID_ORDER_DIR` to a mounted persistent disk outside the web root. Before taking orders, configure offsite backups, restrict operator access, and apply an approved retention policy to paid orders and abandoned checkout files. The `.staged/` folder holds uploads made during checkout. Its old entries can be removed once they are outside the retry window because archived files are self-contained. Use the print file for production after verifying the supplier's color and size requirements.
+Configure `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_AUTOMATIC_TAX` on Vercel. Preview deployments can derive their return URL from `VERCEL_URL`; set `PAWLAROID_PUBLIC_URL=https://pawlaroid.co` for Production. Add the Stripe webhook at `/api/checkout/webhook` on the matching deployment. After an end-to-end sandbox test, set `PAWLAROID_ENABLE_LIVE_CHECKOUT=true` in Production with the live key and live webhook signing secret. Preview deploys cannot activate live checkout.
+
+To try the archive without Stripe locally, start the Node app with `PAWLAROID_ORDER_DIR="$PWD/orders" npm start`, upload a new photo, and place a simulated order. Demo records are marked `checkoutMode: "demo"` and have no payment record.
+
+For a self-hosted Node server, set `PAWLAROID_BIND_HOST=0.0.0.0` and point `PAWLAROID_ORDER_DIR` to a mounted persistent disk outside the web root. Restrict operator access and apply the approved retention policy to saved orders. The disk's `.staged/` folder holds temporary uploads. Old entries can be removed once they are outside the retry window because archived files are self-contained.
 
 ### Verify the Google Drive connection
 

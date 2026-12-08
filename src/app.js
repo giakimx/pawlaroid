@@ -52,6 +52,33 @@ async function checkoutJSON(url, options) {
   return result;
 }
 
+async function uploadCheckoutArtwork(attempt, kind, file) {
+  if (!policyContent?.directArtworkUploads) {
+    return checkoutJSON(`/api/checkout/artwork?attempt=${attempt}&kind=${kind}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Pawlaroid-Policy': acknowledgment.version },
+      body: file,
+    });
+  }
+
+  const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/heic': 'heic' }[file.type];
+  const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+  const { reference, ticket } = await checkoutJSON('/api/checkout/upload-token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Pawlaroid-Policy': acknowledgment.version },
+    body: JSON.stringify({ attempt, kind, extension, digest, size: file.size }),
+  });
+  if (ticket) {
+    const { put } = await import('/src/vendor/checkout-upload.js');
+    await put(ticket.pathname, file, {
+      access: 'private', token: ticket.token, contentType: 'application/octet-stream',
+      multipart: file.size > 8 * 1024 * 1024,
+    });
+  }
+  return reference;
+}
+
 async function submitOrderFiles(attempt, endpoint) {
   if (state.cart.length > 10) throw new Error('Checkout supports up to 10 different designs per order.');
   if (state.cart.some(item => !item.source?.original)) {
@@ -59,13 +86,8 @@ async function submitOrderFiles(attempt, endpoint) {
   }
   const items = [];
   for (const { size, orientation, quantity, source, artwork } of state.cart) {
-    const upload = (kind, file) => checkoutJSON(`/api/checkout/artwork?attempt=${attempt}&kind=${kind}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/octet-stream', 'X-Pawlaroid-Policy': acknowledgment.version },
-      body: file,
-    });
-    const original = await upload('original', source.original);
-    const print = await upload('print', artwork);
+    const original = await uploadCheckoutArtwork(attempt, 'original', source.original);
+    const print = await uploadCheckoutArtwork(attempt, 'print', artwork);
     items.push({ size, orientation, quantity, original, print });
   }
   return checkoutJSON(endpoint, {
