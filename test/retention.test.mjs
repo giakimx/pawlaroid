@@ -48,9 +48,18 @@ test('artwork stays temporary through unpaid checkout, then expires 60 days afte
     print: await stageArtwork(storage, attempt, 'print', pngHeaderFixture(Math.round(width * dpi), Math.round(height * dpi))),
     preview: await stageArtwork(storage, attempt, 'preview', pngHeaderFixture(800, 800)),
   };
-  const stripeSession = { id: 'cs_test_fixture', url: 'https://checkout.stripe.com/fixture', livemode: false };
-  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
-    assert.equal(url, 'https://api.stripe.com/v1/checkout/sessions');
+  const stripeSession = { id: 'cs_test_fixture', url: 'https://checkout.stripe.com/fixture', livemode: false,
+    status: 'open', allow_promotion_codes: true };
+  const stripeEndpoint = 'https://api.stripe.com/v1/checkout/sessions';
+  const sessionEndpoint = stripeEndpoint + '/' + stripeSession.id;
+  let completesDuringExpiry = false;
+  t.mock.method(globalThis, 'fetch', async (url, { body, method }) => {
+    if (url === sessionEndpoint) return Response.json(stripeSession);
+    if (url === sessionEndpoint + '/expire' && method === 'POST') {
+      stripeSession.status = completesDuringExpiry ? 'complete' : 'expired';
+      return Response.json(stripeSession, { status: completesDuringExpiry ? 400 : 200 });
+    }
+    assert.equal(url, stripeEndpoint);
     assert.equal(body.get('allow_promotion_codes'), 'true');
     stripeSession.client_reference_id = body.get('client_reference_id');
     return Response.json(stripeSession);
@@ -112,4 +121,13 @@ test('artwork stays temporary through unpaid checkout, then expires 60 days afte
   await webhook('checkout.session.completed', 'no_payment_required', { ...zeroTotal, status: 'complete' });
   assert.equal((await orderArtworkPaths(storage, freeOrderId)).length, 3);
   assert.equal((await readOrderRecord(storage, freeOrderId, 'payment')).total, 0);
+
+  const retryBody = { accepted: true, attempt, version, items: [item] };
+  assert.deepEqual(await post('session', retryBody), { id, url: stripeSession.url });
+  stripeSession.allow_promotion_codes = null;
+  assert.deepEqual(await post('session', retryBody), { expired: true });
+  assert.equal(stripeSession.status, 'expired');
+  stripeSession.status = 'open';
+  completesDuringExpiry = true;
+  assert.deepEqual(await post('session', retryBody), { id, url: origin + '/order/success?order=' + id });
 });

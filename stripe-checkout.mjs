@@ -209,8 +209,19 @@ async function createSession(request, policyVersion) {
   const { id, currency, items, shipping } = order;
   const previous = created ? null : await readRecord(id, 'session');
   if (previous) {
-    const session = await stripe('/' + previous.id);
-    if (session.status === 'open') return { url: session.url, id };
+    const path = '/' + previous.id;
+    let session = await stripe(path);
+    if (session.status === 'open') {
+      if (session.allow_promotion_codes === true) return { url: session.url, id };
+      // Stripe only lets us enable promotion codes when the session is created.
+      // Close the old checkout before the browser retries with a new attempt.
+      try {
+        session = await stripe(path + '/expire', { method: 'POST' });
+      } catch (error) {
+        session = await stripe(path);
+        if (session.status === 'open') throw error;
+      }
+    }
     if (session.status === 'complete') return { url: origin + '/order/success?order=' + id, id };
     return { expired: true };
   }
