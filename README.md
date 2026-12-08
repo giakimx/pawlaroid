@@ -57,6 +57,12 @@ On Vercel, connect a **private** Blob store to the project. Use separate stores 
 
 Configure `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_AUTOMATIC_TAX` on Vercel. Preview deployments can derive their return URL from `VERCEL_URL`; set `PAWLAROID_PUBLIC_URL=https://pawlaroid.co` for Production. Add the Stripe webhook at `/api/checkout/webhook` on the matching deployment. After an end-to-end sandbox test, set `PAWLAROID_ENABLE_LIVE_CHECKOUT=true` in Production with the live key and live webhook signing secret. Preview deploys cannot activate live checkout.
 
+### Customer confirmation email
+
+To enable Gmail sending, sign into `hey.pawlaroid@gmail.com`, enable 2-Step Verification, and create a [Google app password](https://myaccount.google.com/apppasswords). Save it in Vercel under the production project’s environment variables as a sensitive value named `PAWLAROID_GMAIL_APP_PASSWORD`, then deploy. Keep the app password out of Git and chat. New Stripe sessions created with that setting send an HTML and plain-text order summary after payment and artwork archival. The email includes a private receipt link for the customer’s tee previews and delivery details. Use a customer-controlled test address to verify delivery after enabling the sender.
+
+The private `checkout/live/customer-confirmation/` records distinguish sent confirmations from deliveries that need review. Stripe retries and the pending artwork job retry explicit SMTP rejections. If the mail connection fails after Gmail may have accepted the message, the claim stays in place to prevent a duplicate. For a claim without a matching sent record, check Gmail’s Sent folder using the order number before clearing the claim to permit the next scheduled retry.
+
 To try the archive without Stripe locally, start the Node app with `PAWLAROID_ORDER_DIR="$PWD/orders" npm start`, upload a new photo, and place a simulated order. Demo records are marked `checkoutMode: "demo"` and have no payment record.
 
 For a self-hosted Node server, set `PAWLAROID_BIND_HOST=0.0.0.0` and point `PAWLAROID_ORDER_DIR` to a mounted persistent disk outside the web root. Restrict operator access and apply the approved retention policy to saved orders. The disk's `.staged/` folder holds temporary uploads. Keep referenced staged files available until payment settles. The local filesystem has no automatic staged-file expiration.

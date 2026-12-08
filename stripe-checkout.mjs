@@ -7,12 +7,15 @@ import { archiveArtwork, artworkReference, attemptPattern, designNumber, filesys
 import { blobOrderStorage } from './blob-order-storage.mjs';
 import { readBagBackup, writeBagBackup } from './bag-backup.mjs';
 import { purgeDeliveredArtwork, reserveOrderArtworkFolder } from './order-retention.mjs';
-import { orderNumber, receiptCustomer } from './order-receipt.mjs';
+import { buildOrderReceipt, orderNumber } from './order-receipt.mjs';
+import { gmailTransport, sendOrderConfirmation } from './order-confirmation-email.mjs';
 import { saveFulfillmentSheet } from './fulfillment-sheet.mjs';
 
 const key = process.env.STRIPE_SECRET_KEY;
 const secret = process.env.STRIPE_WEBHOOK_SECRET;
 const live = /^(sk|rk)_live_/.test(key ?? '');
+const gmailPassword = process.env.PAWLAROID_GMAIL_APP_PASSWORD;
+const confirmationTransport = live && gmailPassword?.trim() ? gmailTransport(gmailPassword) : null;
 const orderDirectory = process.env.PAWLAROID_ORDER_DIR;
 const automaticTax = process.env.STRIPE_AUTOMATIC_TAX;
 const paymentMethodConfiguration = process.env.STRIPE_PAYMENT_METHOD_CONFIGURATION;
@@ -261,6 +264,7 @@ async function createSession(request, policyVersion) {
     'phone_number_collection[enabled]': 'true',
   });
   if (paymentMethodConfiguration) params.set('payment_method_configuration', paymentMethodConfiguration);
+  if (confirmationTransport) params.set('metadata[pawlaroid_customer_confirmation]', '1');
   items.forEach((item, index) => {
     const field = 'line_items[' + index + ']';
     params.set(field + '[quantity]', String(item.quantity));
@@ -349,6 +353,11 @@ async function settleSession(session, paidAt) {
   if (session.metadata?.pawlaroid_fulfillment_sheet === '1' && archive && !(await readRecord(id, 'artwork-purged'))) {
     await saveFulfillmentSheet(storage, archive.folder ?? id, payment.orderNumber, archive.items);
   }
+  if (confirmationTransport && session.metadata?.pawlaroid_customer_confirmation === '1') {
+    const sent = await sendOrderConfirmation(storage, confirmationTransport, id,
+      buildOrderReceipt(order, payment, session), receiptUrl(id, session.id));
+    if (!sent) return;
+  }
   if (order.artworkAttempt) await storage.remove([pendingPrefix + id]);
 }
 
@@ -374,17 +383,7 @@ async function sendReceipt(request, response, url) {
   }
 
   const session = await stripe('/' + sessionId);
-  const customer = receiptCustomer(session);
-  return json(response, 200, { paid: true, receipt: {
-    number: payment.orderNumber ?? orderNumber(payment.paidAt, customer.email),
-    customer,
-    items: order.items.map(({ size, orientation, quantity, color, unitPrice }) => ({ size, orientation, quantity, color, unitPrice })),
-    subtotal: order.subtotal,
-    discount: session.total_details?.amount_discount ?? 0,
-    shipping: session.total_details?.amount_shipping ?? order.shipping ?? 0,
-    tax: session.automatic_tax?.enabled ? session.total_details?.amount_tax ?? 0 : null,
-    total: payment.total,
-  } });
+  return json(response, 200, { paid: true, receipt: buildOrderReceipt(order, payment, session) });
 }
 
 async function maintainPendingArtwork() {

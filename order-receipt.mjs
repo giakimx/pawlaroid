@@ -24,3 +24,17 @@ export function receiptCustomer(session) {
     phone: details.phone,
   };
 }
+
+export function buildOrderReceipt(order, payment, session) {
+  const customer = receiptCustomer(session);
+  return {
+    number: payment.orderNumber ?? orderNumber(payment.paidAt, customer.email),
+    customer,
+    items: order.items.map(({ size, orientation, quantity, color, unitPrice }) => ({ size, orientation, quantity, color, unitPrice })),
+    subtotal: order.subtotal,
+    discount: session.total_details?.amount_discount ?? 0,
+    shipping: session.total_details?.amount_shipping ?? order.shipping ?? 0,
+    tax: session.automatic_tax?.enabled ? session.total_details?.amount_tax ?? 0 : null,
+    total: payment.total,
+  };
+}
