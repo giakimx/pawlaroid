@@ -153,7 +153,7 @@ async function prepareOrder(request, policyVersion) {
   const items = input.items.map(validateItem);
   const currency = product.currency.toLowerCase();
   const subtotal = items.reduce((total, item) => total + item.quantity * item.unitPrice, 0);
-  const shipping = product.shipping.flatRate;
+  const shipping = subtotal > product.shipping.freeOver ? 0 : product.shipping.flatRate;
   const id = createHash('sha256').update(JSON.stringify([input.attempt, mode, policyVersion, currency, items, product.shipping.country, shipping])).digest('hex');
   const existing = await readRecord(id, 'order');
   if (existing) return existing;
@@ -191,7 +191,7 @@ async function createSession(request, policyVersion) {
     'adaptive_pricing[enabled]': 'false',
     'shipping_address_collection[allowed_countries][]': product.shipping.country,
     'shipping_options[0][shipping_rate_data][type]': 'fixed_amount',
-    'shipping_options[0][shipping_rate_data][display_name]': 'U.S. shipping',
+    'shipping_options[0][shipping_rate_data][display_name]': shipping === 0 ? 'Free U.S. shipping' : 'U.S. shipping',
     'shipping_options[0][shipping_rate_data][fixed_amount][amount]': String(shipping),
     'shipping_options[0][shipping_rate_data][fixed_amount][currency]': currency,
     'shipping_options[0][shipping_rate_data][tax_behavior]': 'exclusive',

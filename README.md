@@ -40,7 +40,7 @@ Start with a Stripe test key. Set these values through the host's secret configu
 
 Subscribe `/api/checkout/webhook` to `checkout.session.completed` and `checkout.session.async_payment_succeeded`. For local test mode, forward those events with Stripe CLI and use the signing secret it displays. Complete a test checkout and confirm that the customer return shows payment received and all three private records share the same order ID.
 
-The cart shows the merchandise subtotal and leaves shipping and tax to checkout. The Stripe server sends the standard $3.99 U.S. shipping rate from `src/config.js`. Set up the advertised free shipping offer for merchandise subtotals over $100 in Stripe before enabling live checkout.
+The cart shows the merchandise subtotal and leaves shipping and tax to checkout. The server sets U.S. shipping to $3.99 for merchandise subtotals of $100 or less and to $0 above $100. Stripe Checkout displays the calculated rate before payment.
 
 At checkout, Pawlaroid stores the original file byte for byte and the processed print PNG before opening the Stripe payment page. The order folder holds `line-01-original.<ext>` and `line-01-print.png` for the first design, with a numbered pair for each additional design. The adjacent `.order.json` maps those files to the size, orientation, and quantity and records the policy acknowledgment. Print PNGs are sized for 300 DPI within the configured 4 × 4 inch envelope and carry 300 DPI metadata. A small original can still limit print detail.
 
