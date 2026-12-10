@@ -131,11 +131,18 @@ h2 { font-size: clamp(29px, 4.2vw, 52px); line-height: 1.06; }
   color: var(--ink);
 }
 .hero-actions { grid-row: 4; width: 100%; text-align: center; }
-.intro-tagline { margin: 0; font-size: clamp(13px, 2vw, 16px); line-height: 1.4; }
+.intro-tagline {
+  margin: 0;
+  font-size: calc(clamp(13px, 2vw, 16px) + 5px);
+  line-height: 1.4;
+  transform: translateY(-50px);
+}
 .hero h1.hero-storefront-title {
   font-size: calc(var(--hero-title-size, clamp(26.6px, 3.85vw, 77px)) + var(--hero-title-increase, 20px));
   font-weight: 500;
+  transform: translateY(calc(var(--hero-title-offset, 0px) - 10px));
 }
+.hero-title-mobile-break { display: none; }
 .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .19em; line-height: 1.5; margin: 0 0 16px; }
 .button { display: inline-flex; align-items: center; justify-content: space-between; gap: 24px; padding: 14px 19px; min-height: 52px; border: 1px solid transparent; font-weight: 600; text-decoration: none; font-size: 14px; }
 .hero-button { color: white; background: var(--action); justify-content: center; gap: 12px; min-width: min(100%, 220px); font-size: clamp(16px, 1.55vw, 26px); padding: .65em 1.6em; position: relative; transform: scale(var(--hero-button-scale)); transform-origin: top center; }
@@ -434,7 +441,9 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
   .hero-tees { --hero-tee-width: 160vw; --hero-tee-scale: calc(.8 * 1.56 * .95); }
   .hero h1 { font-size: clamp(25.2px, 4.9vw, 37.1px); }
   .hero { --hero-title-size: clamp(37.8px, 7.35vw, 55.65px); --hero-title-increase: 10px; }
-  .hero-storefront-title { transform: translateY(clamp(-32px, calc(580px - 100dvh), 0px)); }
+  .hero-storefront-title { --hero-title-offset: clamp(-32px, calc(580px - 100dvh), 0px); }
+  .hero-title-mobile-break { display: inline; }
+  .hero-title-desktop-break { display: none; }
   .hero-button { top: 10px; }
   .upload-stage { margin-inline: calc(-1 * var(--shell-gutter)); padding-inline: var(--shell-gutter); }
   /* The two-row footer leaves at least 84px for the hem, even in landscape. */

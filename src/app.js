@@ -325,14 +325,14 @@ function landing() {
   return `<main id="main" tabindex="-1">
     <section class="hero">
       <div class="hero-copy">
-        ${designDemo ? '<h1>Try a pet photo on a tee</h1>' : '<h1 class="hero-storefront-title">Essential tee<br>with your pet<br>in polaroid</h1>'}
+        ${designDemo ? '<h1>Try a pet photo on a tee</h1>' : '<h1 class="hero-storefront-title">Essential tee<br class="hero-title-mobile-break"> with<br class="hero-title-desktop-break"> your pet<br class="hero-title-mobile-break"> in polaroid</h1>'}
       </div>
       <div class="hero-artwork">
         <div class="hero-tees" role="img" aria-label="White Pawlaroid tee with examples of framed pet photos">${artwork}</div>
       </div>
       ${designDemo ? `<div class="hero-actions">
         ${link(`Start with a photo ${chevron}`, createUrl(1, null), 'button hero-button', 'data-restart')}
-      </div>` : '<p class="hero-actions intro-tagline">Custom Pet Photo T-Shirt, made from your favorites</p>'}
+      </div>` : '<p class="hero-actions intro-tagline">Custom Pet Photo T-Shirt,<br> made from your favorites</p>'}
     </section>
   </main>`;
 }
