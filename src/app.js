@@ -1,6 +1,7 @@
 import { instagramUrl, legalOperatorName, policyGroups, policyUrl } from './policies.js';
 import { flashPresetVersion } from './flash-preset.js';
 import { money, product } from './config.js';
+import { productPath, productSection } from './storefront-product.js';
 import { artworkBlob, centered, cropFor, drawArtwork, frameFor, frontMockup, mockupPlacement, readPhoto, teePreviewBlob } from './image.js';
 import { load, save } from './storage.js';
 import { mapCheckoutLines } from './checkout-batches.js';
@@ -331,7 +332,7 @@ function landing() {
       </div>
       ${designDemo ? `<div class="hero-actions">
         ${link(`Start with a photo ${chevron}`, createUrl(1, null), 'button hero-button', 'data-restart')}
-      </div>` : ''}
+      </div>` : '<p class="hero-actions intro-tagline">Custom Pet Photo T-Shirt, made from your favorites</p>'}
     </section>
   </main>`;
 }
@@ -484,6 +485,7 @@ function creation() {
   return `<main id="main" tabindex="-1" class="shell studio${step === 1 ? ' studio-upload' : ''}">
     ${progress(step, item.source ? Math.max(step, item.step) : 1)}
     ${step === 1 ? uploadView() : step === 2 ? cropView(item) : reviewView(item, !!state.edits[editId()])}
+    ${route().pathname === '/' ? `<a class="text-link product-details-link" href="${productPath}">View tee details</a>` : ''}
   </main>`;
 }
 
@@ -685,7 +687,8 @@ function policies() {
   </main>`;
 }
 
-const screens = { '/': creation, '/create': creation, '/cart': cart, '/checkout': checkout, '/shop/stripe': checkout, '/order/success': success, '/policies': policies };
+const screens = { '/': creation, '/create': creation, '/cart': cart, '/checkout': checkout, '/shop/stripe': checkout, '/order/success': success, '/policies': policies,
+  [productPath]: () => `<main id="main" tabindex="-1">${productSection()}</main>` };
 
 function stopLandingIntro() {
   showLandingIntro = false;

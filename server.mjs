@@ -1,10 +1,12 @@
 import { loadPolicyContent } from './legal/render.mjs';
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { calculatesTax, checkoutMode, checkoutRequest, storesOrderFiles } from './stripe-checkout.mjs';
+import { robots, sitemap, storefrontHome, storefrontProduct } from './storefront-html.mjs';
+import { productPath } from './src/storefront-product.js';
 
-const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', webp: 'image/webp', svg: 'image/svg+xml', ttf: 'font/ttf', mp4: 'video/mp4' };
+const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', svg: 'image/svg+xml', ttf: 'font/ttf', mp4: 'video/mp4' };
 const routes = new Set(['/', '/create', '/cart', '/checkout', '/shop/stripe', '/order/success', '/policies']);
 const policies = await loadPolicyContent();
 const policyContent = JSON.stringify({ ...policies, checkoutMode, calculatesTax, storesOrderFiles });
@@ -14,6 +16,13 @@ const port = Number(process.env.PORT || 4173);
 createServer(async (request, response) => {
   const url = new URL(request.url, 'http://localhost');
   const { pathname } = url;
+  if (pathname === '/' || pathname === productPath || pathname === '/robots.txt' || pathname === '/sitemap.xml') {
+    const content = pathname === '/robots.txt' ? robots : pathname === '/sitemap.xml' ? sitemap
+      : (pathname === '/' ? storefrontHome : storefrontProduct)(await readFile(new URL('./index.html', import.meta.url), 'utf8'));
+    const type = { '/robots.txt': 'text/plain', '/sitemap.xml': 'application/xml' }[pathname] ?? 'text/html';
+    response.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` }).end(request.method === 'HEAD' ? undefined : content);
+    return;
+  }
   if (pathname.startsWith('/api/checkout/')) {
     await checkoutRequest(request, response, url, policies.version);
     return;

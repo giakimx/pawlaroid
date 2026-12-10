@@ -17,11 +17,12 @@
   "rewrites": [
     { "source": "/policy-content.json", "destination": "/api/checkout?checkoutRoute=config" },
     { "source": "/api/checkout/:action", "destination": "/api/checkout?checkoutRoute=:action" },
-    { "source": "/create", "destination": "/index.html" },
-    { "source": "/cart", "destination": "/index.html" },
-    { "source": "/checkout", "destination": "/index.html" },
-    { "source": "/shop/stripe", "destination": "/index.html" },
-    { "source": "/order/success", "destination": "/index.html" },
-    { "source": "/policies", "destination": "/index.html" }
+    { "source": "/products/the-pawlaroid-tee", "destination": "/product.html" },
+    { "source": "/create", "destination": "/app.html" },
+    { "source": "/cart", "destination": "/app.html" },
+    { "source": "/checkout", "destination": "/app.html" },
+    { "source": "/shop/stripe", "destination": "/app.html" },
+    { "source": "/order/success", "destination": "/app.html" },
+    { "source": "/policies", "destination": "/app.html" }
   ]
 }
