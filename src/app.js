@@ -27,9 +27,12 @@ let queue = Promise.resolve();
 let acknowledgment = null;
 let preparedUploads;
 let checkoutAttempt;
-let frontMockupWarmed = false;
 const mobileLayout = window.matchMedia('(max-width: 720px)');
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const designDemo = document.querySelector('meta[name="pawlaroid-mode"]')?.content === 'design-demo';
+let showLandingIntro = !designDemo && location.pathname === '/' && !reducedMotion.matches &&
+  performance.getEntriesByType('navigation')[0]?.type !== 'back_forward';
+let introTimer;
 let policyContent;
 let checkoutConfig;
 let policyRequest;
@@ -263,6 +266,7 @@ const design = () => state.edits[editId()] ?? state.draft;
 const createUrl = (step, id = editId()) => `/create?step=${step}${id ? '&edit=' + encodeURIComponent(id) : ''}`;
 
 function navigate(path, replace = false) {
+  stopLandingIntro();
   history[replace ? 'replaceState' : 'pushState']({}, '', path);
   render(true);
 }
@@ -311,22 +315,23 @@ function footer() {
 }
 
 function landing() {
-  const frames = Array.from({ length: 15 }, (_, index) =>
+  const artwork = showLandingIntro
+    ? '<video class="hero-video" src="/assets/landing/intro.mp4" poster="/assets/landing/intro-poster.webp" width="1256" height="1054" autoplay muted playsinline preload="auto" aria-hidden="true" disablepictureinpicture></video>'
+    : Array.from({ length: 15 }, (_, index) =>
     `<img class="hero-photo" ${index === 0 ? 'src' : 'data-src'}="/assets/landing/tee-${index + 64}.webp"
       alt="" width="1256" height="1054" style="--frame-delay:${index}s"
       fetchpriority="${index === 0 ? 'high' : 'low'}">`).join('');
   return `<main id="main" tabindex="-1">
     <section class="hero">
       <div class="hero-copy">
-        ${designDemo ? '<h1>Try a pet photo on a tee</h1>' : `<h1 class="hero-storefront-title">Your new favorite<br>designer tee</h1>
-        <p class="hero-price">Timeless polaroid-style for ${money().replace(/\.00$/, '')}</p>`}
+        ${designDemo ? '<h1>Try a pet photo on a tee</h1>' : '<h1 class="hero-storefront-title">Essential tee with<br>your pet in polaroid</h1>'}
       </div>
       <div class="hero-artwork">
-        <div class="hero-tees" role="img" aria-label="White Pawlaroid tee with examples of framed pet photos">${frames}</div>
+        <div class="hero-tees" role="img" aria-label="White Pawlaroid tee with examples of framed pet photos">${artwork}</div>
       </div>
-      <div class="hero-actions">
+      ${designDemo ? `<div class="hero-actions">
         ${link(`Start with a photo ${chevron}`, createUrl(1, null), 'button hero-button', 'data-restart')}
-      </div>
+      </div>` : ''}
     </section>
   </main>`;
 }
@@ -483,6 +488,7 @@ function creation() {
 }
 
 function currentStep() {
+  if (route().pathname === '/') return 1;
   const item = design();
   const requested = Number(route().searchParams.get('step')) || item.step;
   return item.source && [1, 2, 3].includes(requested) ? requested : item.source ? item.step : 1;
@@ -679,7 +685,19 @@ function policies() {
   </main>`;
 }
 
-const screens = { '/': landing, '/create': creation, '/cart': cart, '/checkout': checkout, '/shop/stripe': checkout, '/order/success': success, '/policies': policies };
+const screens = { '/': creation, '/create': creation, '/cart': cart, '/checkout': checkout, '/shop/stripe': checkout, '/order/success': success, '/policies': policies };
+
+function stopLandingIntro() {
+  showLandingIntro = false;
+  clearTimeout(introTimer);
+}
+
+function finishLandingIntro() {
+  if (!showLandingIntro) return;
+  const focusWasInIntro = document.querySelector('#main')?.contains(document.activeElement);
+  stopLandingIntro();
+  render(focusWasInIntro);
+}
 
 async function playLandingSlideshow(slideshow) {
   const [poster, ...frames] = slideshow.querySelectorAll('img');
@@ -717,8 +735,9 @@ function render(focus = false) {
   if (pathname === '/create' && editId() && !state.edits[editId()]) {
     history.replaceState({}, '', createUrl(state.draft.step, null));
   }
-  app.classList.toggle('landing-page', pathname === '/');
-  app.innerHTML = header() + (screens[pathname] ?? landing)() + footer() +
+  const showLanding = pathname === '/' && (designDemo || showLandingIntro);
+  app.classList.toggle('landing-page', showLanding);
+  app.innerHTML = header() + (showLanding ? landing : screens[pathname] ?? creation)() + footer() +
     '<dialog id="bag-drawer" class="bag-drawer" aria-labelledby="bag-drawer-title"></dialog>' +
     '<div class="notification" id="notice" role="alert" hidden></div>';
   message(notice);
@@ -740,14 +759,32 @@ function render(focus = false) {
       }
     }).catch(() => {});
   }
-  if (pathname === '/' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (showLanding && designDemo && !reducedMotion.matches) {
     void playLandingSlideshow(app.querySelector('.hero-tees'));
   }
-  if (pathname === '/' && !frontMockupWarmed) {
-    frontMockupWarmed = true;
-    const nextImage = new Image();
-    nextImage.fetchPriority = 'low';
-    nextImage.src = blankShirt;
+  if (showLanding && showLandingIntro) {
+    const video = app.querySelector('.hero-video');
+    const playbackRate = 1.3;
+    video.defaultPlaybackRate = playbackRate;
+    video.playbackRate = playbackRate;
+    video.addEventListener('error', () => finishLandingIntro(), { once: true });
+    const fadeOut = () => {
+      video.removeEventListener('ended', fadeOut);
+      clearTimeout(introTimer);
+      if (!video.isConnected) return;
+      if (!document.startViewTransition || reducedMotion.matches) {
+        finishLandingIntro();
+        return;
+      }
+      const root = document.documentElement;
+      root.classList.add('intro-crossfade');
+      const transition = document.startViewTransition(finishLandingIntro);
+      const clearCrossfade = () => root.classList.remove('intro-crossfade');
+      transition.finished.then(clearCrossfade, clearCrossfade);
+    };
+    video.addEventListener('ended', fadeOut, { once: true });
+    clearTimeout(introTimer);
+    introTimer = setTimeout(fadeOut, 2000 / playbackRate + 150);
   }
   const section = pathname === '/policies' ? document.getElementById(route().hash.slice(1)) : null;
   if (section?.classList.contains('policy-section')) {
@@ -1014,6 +1051,7 @@ app.addEventListener('click', async event => {
   const button = event.target.closest('[data-action]');
   if (!button || busy) return;
   if (button.dataset.action === 'open-bag') {
+    finishLandingIntro();
     const drawer = app.querySelector('#bag-drawer');
     if (!drawer.firstElementChild) drawer.innerHTML = bagDrawerContent();
     drawer.showModal();
@@ -1305,13 +1343,25 @@ for (const type of ['dragover', 'dragleave', 'drop']) {
   });
 }
 
-window.addEventListener('popstate', () => render(true));
+window.addEventListener('popstate', () => {
+  stopLandingIntro();
+  render(true);
+});
+reducedMotion.addEventListener('change', event => {
+  if (event.matches) finishLandingIntro();
+});
 window.addEventListener('pageshow', event => {
   if (event.persisted) app.querySelector('#checkout-status')?.replaceChildren();
 });
 const reloadedEditor = route().pathname === '/create' && performance.getEntriesByType('navigation')[0]?.type === 'reload';
 if (reloadedEditor) restartDesign(createUrl(1, null), true);
-else render();
+else {
+  if (!designDemo && route().pathname === '/' && state.draft.source) {
+    state = { ...state, draft: emptyDesign() };
+    storeDraft();
+  }
+  render();
+}
 if (route().pathname === '/order/success' && paymentReference()) {
   const id = paymentReference();
   const stillOnReceipt = () => route().pathname === '/order/success' && paymentReference() === id;

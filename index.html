@@ -24,14 +24,20 @@
   <link rel="icon" href="/assets/logos/icon-white.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)">
   <script>
     if (location.pathname === '/' || location.pathname === '/create') {
-      const poster = document.createElement('link');
-      poster.rel = 'preload';
-      poster.as = 'image';
-      poster.href = location.pathname === '/'
-        ? '/assets/landing/tee-64.webp'
-        : '/assets/mockups/white-tee-blank-front.webp';
-      poster.setAttribute('fetchpriority', 'high');
-      document.head.append(poster);
+      const demo = document.querySelector('meta[name="pawlaroid-mode"]')?.content === 'design-demo';
+      const home = location.pathname === '/';
+      const images = home && demo ? [] : ['/assets/mockups/white-tee-blank-front.webp'];
+      if (home && (demo || !matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+        images.unshift(demo ? '/assets/landing/tee-64.webp' : '/assets/landing/intro-poster.webp');
+      }
+      for (const href of images) {
+        const preload = document.createElement('link');
+        preload.rel = 'preload';
+        preload.as = 'image';
+        preload.href = href;
+        preload.setAttribute('fetchpriority', 'high');
+        document.head.append(preload);
+      }
     }
   </script>
   <link rel="stylesheet" href="/src/style.css">
