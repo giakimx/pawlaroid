@@ -1,7 +1,7 @@
 import { instagramUrl, legalOperatorName, policyGroups, policyUrl } from './policies.js';
 import { flashPresetVersion } from './flash-preset.js';
 import { money, product } from './config.js';
-import { productPath, productSection } from './storefront-product.js';
+import { productDetailsLabel, productPath, productSection } from './storefront-product.js';
 import { artworkBlob, centered, cropFor, drawArtwork, frameFor, frontMockup, mockupPlacement, readPhoto, teePreviewBlob } from './image.js';
 import { load, save } from './storage.js';
 import { mapCheckoutLines } from './checkout-batches.js';
@@ -485,7 +485,7 @@ function creation() {
   return `<main id="main" tabindex="-1" class="shell studio${step === 1 ? ' studio-upload' : ''}">
     ${progress(step, item.source ? Math.max(step, item.step) : 1)}
     ${step === 1 ? uploadView() : step === 2 ? cropView(item) : reviewView(item, !!state.edits[editId()])}
-    ${route().pathname === '/' ? `<a class="text-link product-details-link" href="${productPath}">View tee details</a>` : ''}
+    ${route().pathname === '/' ? `<a class="text-link product-details-link" href="${productPath}">${productDetailsLabel}</a>` : ''}
   </main>`;
 }
 

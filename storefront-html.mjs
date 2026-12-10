@@ -1,5 +1,5 @@
 import { product } from './src/config.js';
-import { productDescription, productImages, productPath, productSection } from './src/storefront-product.js';
+import { productDescription, productDetailsLabel, productImages, productPath, productSection } from './src/storefront-product.js';
 
 const homeUrl = 'https://pawlaroid.co/';
 const productUrl = new URL(productPath, homeUrl).href;
@@ -8,7 +8,7 @@ const loadingMain = '<main id="main" class="shell"><p>Loading Pawlaroid…</p></
 export function storefrontHome(page) {
   return page.replace('<!-- homepage metadata -->', `<link rel="canonical" href="${homeUrl}">`)
     .replace(loadingMain, `<main id="main" class="shell"><h1>Custom Pet Photo T-Shirt</h1>
-      <p>${productDescription}</p><a class="text-link" href="${productPath}">View The Pawlaroid Tee</a></main>`);
+      <p>${productDescription}</p><a class="text-link product-details-link" href="${productPath}">${productDetailsLabel}</a></main>`);
 }
 
 export function storefrontProduct(page) {
