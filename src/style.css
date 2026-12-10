@@ -132,7 +132,7 @@ h2 { font-size: clamp(29px, 4.2vw, 52px); line-height: 1.06; }
 }
 .hero-actions { grid-row: 4; width: 100%; text-align: center; }
 .hero h1.hero-storefront-title {
-  font-size: calc(var(--hero-title-size, clamp(26.6px, 3.85vw, 77px)) + 20px);
+  font-size: calc(var(--hero-title-size, clamp(26.6px, 3.85vw, 77px)) + var(--hero-title-increase, 20px));
   font-weight: 500;
 }
 .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .19em; line-height: 1.5; margin: 0 0 16px; }
@@ -405,7 +405,7 @@ legend, .zoom label { font-weight: 700; font-size: 14px; padding: 0; margin-bott
   .brand img { width: 126px; }
   .hero-tees { --hero-tee-width: 160vw; --hero-tee-scale: calc(.8 * 1.56 * .95); }
   .hero h1 { font-size: clamp(25.2px, 4.9vw, 37.1px); }
-  .hero { --hero-title-size: clamp(37.8px, 7.35vw, 55.65px); }
+  .hero { --hero-title-size: clamp(37.8px, 7.35vw, 55.65px); --hero-title-increase: 10px; }
   .hero-storefront-title { transform: translateY(clamp(-32px, calc(580px - 100dvh), 0px)); }
   .hero-button { top: 10px; }
   .upload-stage { margin-inline: calc(-1 * var(--shell-gutter)); padding-inline: var(--shell-gutter); }
