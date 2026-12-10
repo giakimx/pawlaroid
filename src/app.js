@@ -784,7 +784,7 @@ function render(focus = false) {
     };
     video.addEventListener('ended', fadeOut, { once: true });
     clearTimeout(introTimer);
-    introTimer = setTimeout(fadeOut, 2000 / playbackRate + 150);
+    introTimer = setTimeout(fadeOut, 3300 / playbackRate + 150);
   }
   const section = pathname === '/policies' ? document.getElementById(route().hash.slice(1)) : null;
   if (section?.classList.contains('policy-section')) {
