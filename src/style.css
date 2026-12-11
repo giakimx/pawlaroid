@@ -101,8 +101,11 @@ a { color: inherit; }
   transform: translate(-50.5%, -36.5%);
 }
 .hero-photo { position: absolute; inset: 0; width: 100%; height: auto; visibility: hidden; }
-.hero-tees:has(.hero-video) { top: calc(50% - 50px); }
-.hero-video { display: block; width: 100%; height: auto; }
+.hero-tees:has(.hero-intro) {
+  top: calc(50% - 50px);
+  background: url('/assets/landing/intro-poster.webp') center / 100% 100% no-repeat;
+}
+.hero-intro { width: 100%; height: auto; }
 .hero-photo:first-child { visibility: visible; }
 .hero-tees.is-playing .hero-photo {
   animation: hero-frame 15s steps(1, end) var(--frame-delay) infinite;

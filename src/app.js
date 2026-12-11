@@ -317,7 +317,7 @@ function footer() {
 
 function landing() {
   const artwork = showLandingIntro
-    ? '<video class="hero-video" src="/assets/landing/intro.mp4" poster="/assets/landing/intro-poster.webp" width="1256" height="1054" autoplay muted playsinline preload="auto" aria-hidden="true" disablepictureinpicture></video>'
+    ? '<img class="hero-intro" src="/assets/landing/intro.webp" alt="" width="1256" height="1054" fetchpriority="high">'
     : Array.from({ length: 15 }, (_, index) =>
     `<img class="hero-photo" ${index === 0 ? 'src' : 'data-src'}="/assets/landing/tee-${index + 64}.webp"
       alt="" width="1256" height="1054" style="--frame-delay:${index}s"
@@ -766,15 +766,12 @@ function render(focus = false) {
     void playLandingSlideshow(app.querySelector('.hero-tees'));
   }
   if (showLanding && showLandingIntro) {
-    const video = app.querySelector('.hero-video');
-    const playbackRate = 1.3;
-    video.defaultPlaybackRate = playbackRate;
-    video.playbackRate = playbackRate;
-    video.addEventListener('error', () => finishLandingIntro(), { once: true });
-    const fadeOut = () => {
-      video.removeEventListener('ended', fadeOut);
-      clearTimeout(introTimer);
-      if (!video.isConnected) return;
+    const intro = app.querySelector('.hero-intro');
+    intro.addEventListener('error', finishLandingIntro, { once: true });
+    clearTimeout(introTimer);
+    // The image plays once for about 2.54s. Keep a fixed deadline on slow connections.
+    introTimer = setTimeout(() => {
+      if (!intro.isConnected) return;
       if (!document.startViewTransition || reducedMotion.matches) {
         finishLandingIntro();
         return;
@@ -784,10 +781,7 @@ function render(focus = false) {
       const transition = document.startViewTransition(finishLandingIntro);
       const clearCrossfade = () => root.classList.remove('intro-crossfade');
       transition.finished.then(clearCrossfade, clearCrossfade);
-    };
-    video.addEventListener('ended', fadeOut, { once: true });
-    clearTimeout(introTimer);
-    introTimer = setTimeout(fadeOut, 3300 / playbackRate + 150);
+    }, 2690);
   }
   const section = pathname === '/policies' ? document.getElementById(route().hash.slice(1)) : null;
   if (section?.classList.contains('policy-section')) {
